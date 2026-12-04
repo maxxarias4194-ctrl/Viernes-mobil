@@ -1,7 +1,7 @@
 /* ============================================================
    VIERNES MOBIL — Service Worker PWA (Offline + Actualización)
    ============================================================ */
-const CACHE_NAME = 'viernes-mobil-v3';
+const CACHE_NAME = 'viernes-mobil-v4';
 
 const APP_SHELL = [
   './',

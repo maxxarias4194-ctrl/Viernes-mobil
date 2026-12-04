@@ -30,7 +30,10 @@
       'weatherSheet', 'btnCloseWeatherSheet', 'weatherSheetLocation', 'weatherTemp', 'weatherCond',
       'weatherMetaGrid', 'weatherForecast', 'btnAskWeatherChat',
       'settingsSheet', 'btnCloseSettingsSheet', 'apiKeyInput', 'btnToggleKeyVis', 'modelSelect',
-      'chkVoiceEnabled', 'chkAutoGreet', 'chkBatterySaver', 'voiceSelect', 'voiceRateRange', 'voiceRateValue',
+      'chkVoiceEnabled', 'chkAutoGreet', 'chkBatterySaver',
+      'ttsEngineSelect', 'piperSettingsBlock', 'piperVoiceSelect', 'piperStatusText',
+      'piperProgressTrack', 'piperProgressFill', 'btnDownloadPiper', 'btnDeletePiper',
+      'systemVoiceBlock', 'voiceSelect', 'voiceRateRange', 'voiceRateValue',
       'btnTestVoice', 'btnSaveSettings',
       'profileSheet', 'btnCloseProfileSheet', 'profileName', 'profileProfession',
       'profileFact1', 'profileFact2', 'profileFact3', 'btnSaveProfile',
@@ -291,6 +294,7 @@
       toggleSuspension(false);
     }
 
+    V.voice.unlockAudio();
     V.voice.stopSpeaking();
     V.voice.stopListening();
 
@@ -546,17 +550,44 @@
     el.sideDrawer.classList.remove('active');
   }
 
+  async function refreshPiperSettingsUI() {
+    if (!el.ttsEngineSelect) return;
+    const isPiper = el.ttsEngineSelect.value === 'piper';
+    el.piperSettingsBlock.style.display = isPiper ? 'flex' : 'none';
+    el.systemVoiceBlock.style.display = isPiper ? 'none' : 'flex';
+    if (!isPiper) return;
+
+    const selectedId = el.piperVoiceSelect.value;
+    await V.voice.refreshStoredPiperVoices();
+    const installed = V.voice.isPiperVoiceInstalled(selectedId);
+
+    if (installed) {
+      el.piperStatusText.textContent = '✓ Voz neuronal instalada offline en este teléfono (sin cortes).';
+      el.piperStatusText.style.color = 'var(--theme-soft)';
+      el.btnDownloadPiper.textContent = '✓ Instalada (Reinstalar)';
+      el.btnDeletePiper.style.display = 'inline-flex';
+    } else {
+      el.piperStatusText.textContent = 'No descargada aún (descarga única ~60 MB, queda guardada offline).';
+      el.piperStatusText.style.color = 'var(--text-muted)';
+      el.btnDownloadPiper.textContent = '⬇️ Descargar Voz Local';
+      el.btnDeletePiper.style.display = 'none';
+    }
+  }
+
   function openSettingsSheet() {
     el.apiKeyInput.value = state.apiKey;
     el.modelSelect.value = state.model;
     el.chkVoiceEnabled.checked = state.voiceEnabled;
     el.chkAutoGreet.checked = state.autoGreet;
     el.chkBatterySaver.checked = state.batterySaver;
+    if (el.ttsEngineSelect) el.ttsEngineSelect.value = state.ttsEngine || 'piper';
+    if (el.piperVoiceSelect) el.piperVoiceSelect.value = state.piperVoiceId || 'es_MX-claude-high';
     el.voiceRateRange.value = state.voiceRate;
     el.voiceRateValue.textContent = `${state.voiceRate.toFixed(2)}x`;
     V.voice.loadVoices();
     V.theme.renderInterfaceColorPalette();
     V.avatar.renderAvatarPickerGrid();
+    refreshPiperSettingsUI();
     el.settingsSheet.classList.add('active');
   }
 
@@ -783,12 +814,72 @@
       el.btnToggleKeyVis.textContent = isPass ? 'Ocultar' : 'Ver';
     });
     el.voiceRateRange.addEventListener('input', () => {
-      const val = parseFloat(el.voiceRateRange.value) || 1.05;
+      const val = parseFloat(el.voiceRateRange.value) || 1.02;
       el.voiceRateValue.textContent = `${val.toFixed(2)}x`;
     });
+
+    if (el.ttsEngineSelect) {
+      el.ttsEngineSelect.addEventListener('change', () => refreshPiperSettingsUI());
+    }
+    if (el.piperVoiceSelect) {
+      el.piperVoiceSelect.addEventListener('change', () => refreshPiperSettingsUI());
+    }
+
+    if (el.btnDownloadPiper) {
+      el.btnDownloadPiper.addEventListener('click', async () => {
+        V.voice.unlockAudio();
+        const vid = el.piperVoiceSelect.value;
+        el.btnDownloadPiper.disabled = true;
+        el.btnDownloadPiper.textContent = 'Descargando 0%...';
+        el.piperProgressTrack.style.display = 'block';
+        el.piperProgressFill.style.width = '2%';
+        el.piperStatusText.textContent = 'Descargando modelo neuronal Piper en este teléfono...';
+        el.piperStatusText.style.color = 'var(--text-main)';
+
+        try {
+          await V.voice.downloadPiperVoice(vid, (pct) => {
+            el.piperProgressFill.style.width = `${Math.max(2, pct)}%`;
+            el.btnDownloadPiper.textContent = pct < 100 ? `Descargando ${pct}%...` : 'Cargando motor ONNX...';
+          });
+          state.ttsEngine = 'piper';
+          state.piperVoiceId = vid;
+          localStorage.setItem('viernes_mobile_tts_engine', 'piper');
+          localStorage.setItem('viernes_mobile_piper_voice', vid);
+          el.piperProgressTrack.style.display = 'none';
+          await refreshPiperSettingsUI();
+          V.showToast('¡Voz local Piper instalada y lista!');
+          V.voice.speakText('Voz local neuronal activada y lista para asistirle, señor.');
+        } catch (err) {
+          el.piperProgressTrack.style.display = 'none';
+          el.piperStatusText.textContent = `Error: ${err.message}`;
+          el.piperStatusText.style.color = '#fda4af';
+          V.showToast('No se pudo descargar la voz local');
+        } finally {
+          el.btnDownloadPiper.disabled = false;
+        }
+      });
+    }
+
+    if (el.btnDeletePiper) {
+      el.btnDeletePiper.addEventListener('click', async () => {
+        const vid = el.piperVoiceSelect.value;
+        if (!confirm('¿Borrar esta voz local del almacenamiento del teléfono?')) return;
+        try {
+          await V.voice.removePiperVoice(vid);
+          await refreshPiperSettingsUI();
+          V.showToast('Voz local eliminada');
+        } catch (err) {
+          V.showToast('Error al eliminar voz');
+        }
+      });
+    }
+
     el.btnTestVoice.addEventListener('click', () => {
+      V.voice.unlockAudio();
+      state.ttsEngine = el.ttsEngineSelect ? el.ttsEngineSelect.value : state.ttsEngine;
+      state.piperVoiceId = el.piperVoiceSelect ? el.piperVoiceSelect.value : state.piperVoiceId;
       state.voiceName = el.voiceSelect.value;
-      state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.05;
+      state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.02;
       const prev = state.voiceEnabled;
       state.voiceEnabled = true;
       V.voice.speakText(V.getGreetingByHour());
@@ -800,14 +891,18 @@
       state.voiceEnabled = el.chkVoiceEnabled.checked;
       state.autoGreet = el.chkAutoGreet.checked;
       state.batterySaver = el.chkBatterySaver.checked;
+      state.ttsEngine = el.ttsEngineSelect ? el.ttsEngineSelect.value : 'piper';
+      state.piperVoiceId = el.piperVoiceSelect ? el.piperVoiceSelect.value : 'es_MX-claude-high';
       state.voiceName = el.voiceSelect.value;
-      state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.05;
+      state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.02;
 
       localStorage.setItem('viernes_gemini_key', state.apiKey);
       localStorage.setItem('viernes_gemini_model', state.model);
       localStorage.setItem('viernes_voice_enabled', String(state.voiceEnabled));
       localStorage.setItem('viernes_mobile_auto_greet', String(state.autoGreet));
       localStorage.setItem('viernes_mobile_battery_saver', String(state.batterySaver));
+      localStorage.setItem('viernes_mobile_tts_engine', state.ttsEngine);
+      localStorage.setItem('viernes_mobile_piper_voice', state.piperVoiceId);
       localStorage.setItem('viernes_mobile_voice_name', state.voiceName);
       localStorage.setItem('viernes_mobile_voice_rate', String(state.voiceRate));
 
@@ -943,8 +1038,9 @@
       }, 250);
     }
 
-    // Saludo al primer toque en Android (respetando política de autoplay)
+    // Desbloquear <audio> y saludo al primer toque en Android
     const greetOnFirstGesture = () => {
+      V.voice.unlockAudio();
       if (!startupGreetingSpoken && state.autoGreet && state.voiceEnabled && !state.isSuspended) {
         startupGreetingSpoken = true;
         V.voice.speakText(V.getGreetingByHour(), false);

@@ -53,8 +53,10 @@
     voiceEnabled: localStorage.getItem('viernes_voice_enabled') !== 'false',
     autoGreet: localStorage.getItem('viernes_mobile_auto_greet') !== 'false',
     batterySaver: localStorage.getItem('viernes_mobile_battery_saver') !== 'false',
+    ttsEngine: localStorage.getItem('viernes_mobile_tts_engine') || 'piper', // 'piper' | 'system'
+    piperVoiceId: localStorage.getItem('viernes_mobile_piper_voice') || 'es_MX-claude-high',
     voiceName: localStorage.getItem('viernes_mobile_voice_name') || '',
-    voiceRate: parseFloat(localStorage.getItem('viernes_mobile_voice_rate') || '1.05') || 1.05,
+    voiceRate: parseFloat(localStorage.getItem('viernes_mobile_voice_rate') || '1.02') || 1.02,
 
     // Estados vivos
     isThinking: false,

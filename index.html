@@ -449,12 +449,46 @@
             </label>
           </div>
           <div class="form-section" style="margin-top:10px;">
+            <label class="form-label" for="ttsEngineSelect">Motor de voz</label>
+            <select id="ttsEngineSelect" class="field-input">
+              <option value="piper">Voz Local Neuronal (Piper Offline — Fluida)</option>
+              <option value="system">Voz del Sistema Android (Web Speech)</option>
+            </select>
+          </div>
+
+          <!-- Bloque Piper Neuronal Offline -->
+          <div id="piperSettingsBlock" class="piper-box">
+            <div class="form-section">
+              <label class="form-label" for="piperVoiceSelect">Voz Neuronal Offline (Piper)</label>
+              <select id="piperVoiceSelect" class="field-input">
+                <option value="es_MX-claude-high">Claude — Femenina (Misma de Viernes PC • 60 MB)</option>
+                <option value="es_ES-sharvard-medium">Sharvard — España Formal (73 MB)</option>
+                <option value="es_ES-mls_9972-low">MLS 9972 — España Fluida (60 MB)</option>
+                <option value="es_MX-ald-medium">Ald — Masculina México (60 MB)</option>
+                <option value="es_ES-davefx-medium">Davefx — Masculina España (60 MB)</option>
+              </select>
+            </div>
+            <div class="piper-status-row">
+              <span class="helper-text" id="piperStatusText">Comprobando voz local en este teléfono...</span>
+            </div>
+            <div class="storage-bar-track" id="piperProgressTrack" style="display:none;">
+              <div class="storage-bar-fill" id="piperProgressFill" style="width:0%;"></div>
+            </div>
+            <div class="piper-btn-row">
+              <button type="button" class="btn-primary" id="btnDownloadPiper" style="flex:1;">⬇️ Descargar Voz Local</button>
+              <button type="button" class="btn-secondary" id="btnDeletePiper" title="Borrar caché de voz local" style="display:none;">🗑️</button>
+            </div>
+          </div>
+
+          <!-- Bloque Voz del Sistema -->
+          <div class="form-section" id="systemVoiceBlock" style="margin-top:10px;display:none;">
             <label class="form-label" for="voiceSelect">Voz del dispositivo</label>
             <select id="voiceSelect" class="field-input"></select>
           </div>
-          <div class="form-section">
-            <label class="form-label" for="voiceRateRange">Velocidad de voz: <span id="voiceRateValue">1.05x</span></label>
-            <input type="range" id="voiceRateRange" min="0.8" max="1.35" step="0.05" value="1.05" class="range-input">
+
+          <div class="form-section" style="margin-top:8px;">
+            <label class="form-label" for="voiceRateRange">Velocidad de voz: <span id="voiceRateValue">1.02x</span></label>
+            <input type="range" id="voiceRateRange" min="0.85" max="1.30" step="0.05" value="1.02" class="range-input">
           </div>
           <button type="button" class="btn-secondary full-width" id="btnTestVoice">🔊 Probar voz</button>
         </div>

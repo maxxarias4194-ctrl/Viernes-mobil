@@ -1611,6 +1611,30 @@ select.field-input option {
   gap: 10px;
 }
 
+/* Caja de configuración Piper Offline */
+.piper-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(var(--theme-rgb), 0.06);
+  border: 1px solid rgba(var(--theme-rgb), 0.22);
+}
+
+.piper-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.piper-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Toast */
 .toast {
   position: fixed;
