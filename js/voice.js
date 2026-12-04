@@ -1,10 +1,9 @@
 /* ============================================================
-   VIERNES MOBIL — Motor de Voz Dual para Android
-   1) Piper Neuronal 100% Local Offline (WASM + ONNX + OPFS)
-      - Reproducción WAV continua en <audio> (cero cortes)
-      - Cola pipelined (sintetiza la siguiente oración mientras suena la actual)
-      - Amplitud real vía Web Audio AnalyserNode para sincronía labial
-   2) Web Speech API (respaldo instantáneo 0 MB)
+   VIERNES MOBIL — Motor de Voz Triple para Android
+   1) Gemini 3.8 Flash-Lite TTS (Recomendado — ~1s, calidad estudio,
+      WAV continuo sin cortes, usa tu misma llave de Google Gemini)
+   2) Piper Neuronal Offline (WASM + ONNX + OPFS — 100% sin internet)
+   3) Web Speech API (respaldo instantáneo 0 MB)
    ============================================================ */
 (function () {
   'use strict';
@@ -22,6 +21,12 @@
     piperWasm: 'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.wasm'
   };
 
+  const GEMINI_STYLE_PROMPTS = {
+    neutro: 'Speak in clear, refined, warm neutral Latin American Spanish like an elegant personal butler assistant. Natural cadence, calm and concise.',
+    argentino: 'Speak in warm, clear, refined Argentine Rioplatense Spanish like an intelligent personal assistant from Neuquén, Argentina. Natural, respectful and fluid.',
+    espana: 'Speak in sophisticated, crystal-clear Peninsular Spanish (Spain) like an aristocratic personal butler assistant. Elegant, agile and warm.'
+  };
+
   // Estado compartido
   let voices = [];
   let streamBuffer = '';
@@ -31,18 +36,19 @@
   let onStatusChangeCallback = null;
   let speechSessionId = 0;
 
-  // --- Motor 1: Piper Local Neuronal (WASM + OPFS + Audio WAV) ---
+  // --- Cola ordenada de audio WAV (compartida por Gemini TTS y Piper) ---
+  let wavPromiseQueue = []; // array de Promise<Blob|null> en orden estricto
+  let wavPlayRunning = false;
+  let currentAudioUrl = null;
+  const wavMemoryCache = new Map();
+
+  // --- Estado Piper WASM ---
   let piperModule = null;
   let piperSession = null;
   let piperLoadedVoiceId = null;
   let piperStoredIds = new Set();
   let piperHintShown = false;
-  let piperSynthRunning = false;
-  let piperPlayRunning = false;
-  let piperTextQueue = [];
-  let piperAudioQueue = [];
-  let currentAudioUrl = null;
-  const wavMemoryCache = new Map(); // cache rápido de frases recientes (ej. saludo)
+  let piperSynthChain = Promise.resolve(); // Piper WASM es secuencial (1 sesión ONNX)
 
   // Único elemento <audio> desbloqueado para Android Chrome
   const audioEl = new Audio();
@@ -53,8 +59,9 @@
   let analyser = null;
   let analyserData = null;
   let audioUnlocked = false;
+  let activeWavAbortControllers = new Set();
 
-  // --- Motor 2: Web Speech API (respaldo) ---
+  // --- Motor Web Speech API (respaldo) ---
   const activeUtterances = new Set();
   let systemPendingQueue = [];
   let startDelayTimer = null;
@@ -70,7 +77,6 @@
     audioUnlocked = true;
 
     try {
-      // WAV silencioso de 1 muestra para desbloquear audioEl en Android Chrome
       const silentWav = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
       audioEl.src = silentWav;
       const p = audioEl.play();
@@ -97,6 +103,155 @@
     }
   }
 
+  /* ------------------------------------------------------------
+     MOTOR 1: GEMINI 3.8 FLASH-LITE TTS (Rápido ~1s, WAV estudio)
+     ------------------------------------------------------------ */
+  function base64ToUint8Array(b64) {
+    const bin = atob(b64);
+    const len = bin.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  function wrapPcm16ToWav(pcmBytes, sampleRate = 24000, numChannels = 1) {
+    const header = new ArrayBuffer(44);
+    const view = new DataView(header);
+    const writeStr = (off, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+    };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + pcmBytes.byteLength, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * numChannels * 2, true);
+    view.setUint16(32, numChannels * 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, pcmBytes.byteLength, true);
+    return new Blob([header, pcmBytes], { type: 'audio/wav' });
+  }
+
+  function audioBase64ToBlob(b64, mimeType = 'audio/wav') {
+    const bytes = base64ToUint8Array(b64);
+    // Verificar si ya trae cabecera RIFF/WAV o audio comprimido (mp3/ogg)
+    const isRiff = bytes.length > 4 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
+    if (isRiff) {
+      return new Blob([bytes], { type: 'audio/wav' });
+    }
+    if (/mpeg|mp3|ogg|webm|mp4/i.test(mimeType)) {
+      return new Blob([bytes], { type: mimeType });
+    }
+    // Si viene PCM crudo (audio/L16;rate=24000), envolver en WAV estándar
+    const rateMatch = String(mimeType).match(/rate=(\d+)/i);
+    const rate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+    return wrapPcm16ToWav(bytes, rate, 1);
+  }
+
+  function extractAudioFromInteraction(json) {
+    const items = [];
+    if (Array.isArray(json?.steps)) {
+      for (const step of json.steps) {
+        if (Array.isArray(step?.content)) items.push(...step.content);
+      }
+    }
+    if (Array.isArray(json?.outputs)) {
+      items.push(...json.outputs);
+    }
+    const audioItems = items.filter((c) => c && c.type === 'audio' && c.data);
+    if (audioItems.length > 0) {
+      const last = audioItems[audioItems.length - 1];
+      return { data: last.data, mimeType: last.mime_type || last.mimeType || 'audio/wav' };
+    }
+    // Respaldo formato generateContent si se usara un modelo clásico
+    const part = json?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+    if (part) {
+      return { data: part.inlineData.data, mimeType: part.inlineData.mimeType || 'audio/L16;rate=24000' };
+    }
+    return null;
+  }
+
+  async function synthesizeGeminiTts(text, mySessionId) {
+    if (!state.apiKey || mySessionId !== speechSessionId) return null;
+
+    const voice = state.geminiVoice || 'Kore';
+    const styleKey = state.geminiVoiceStyle || 'neutro';
+    const stylePrompt = GEMINI_STYLE_PROMPTS[styleKey] || GEMINI_STYLE_PROMPTS.neutro;
+    const cacheKey = `gem|${voice}|${styleKey}|${text}`;
+    if (wavMemoryCache.has(cacheKey)) {
+      return wavMemoryCache.get(cacheKey);
+    }
+
+    const ctrl = new AbortController();
+    activeWavAbortControllers.add(ctrl);
+
+    const callInteractions = async (modelName) => {
+      return await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': state.apiKey
+        },
+        body: JSON.stringify({
+          model: modelName,
+          input: [{
+            type: 'user_input',
+            content: [{
+              type: 'text',
+              text,
+              annotations: [{
+                type: 'speech_metadata',
+                style: stylePrompt
+              }]
+            }]
+          }],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [{ voice }]
+          }
+        }),
+        signal: ctrl.signal
+      });
+    };
+
+    try {
+      let res = await callInteractions('gemini-3.8-flash-lite-tts');
+      if (!res.ok && (res.status === 404 || res.status === 503 || res.status === 429)) {
+        res = await callInteractions('gemini-3.8-flash-tts');
+      }
+      if (!res.ok) {
+        throw new Error(`Gemini TTS HTTP ${res.status}`);
+      }
+      const json = await res.json();
+      if (mySessionId !== speechSessionId) return null;
+
+      const audioObj = extractAudioFromInteraction(json);
+      if (!audioObj) throw new Error('Sin datos de audio en respuesta Gemini TTS');
+
+      const blob = audioBase64ToBlob(audioObj.data, audioObj.mimeType);
+      if (wavMemoryCache.size > 28) {
+        const firstKey = wavMemoryCache.keys().next().value;
+        wavMemoryCache.delete(firstKey);
+      }
+      wavMemoryCache.set(cacheKey, blob);
+      return blob;
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        console.warn('Gemini TTS falló, usando respaldo:', err.message);
+      }
+      return null;
+    } finally {
+      activeWavAbortControllers.delete(ctrl);
+    }
+  }
+
+  /* ------------------------------------------------------------
+     MOTOR 2: PIPER NEURONAL OFFLINE (WASM + OPFS)
+     ------------------------------------------------------------ */
   async function ensurePiperModule() {
     if (piperModule) return piperModule;
     piperModule = await import(PIPER_CDN);
@@ -127,10 +282,7 @@
     if (piperSession && piperLoadedVoiceId === voiceId) {
       return piperSession;
     }
-    // Resetear singleton interno de piper-tts-web@1.0.5 al cambiar de modelo
-    if (tts.TtsSession) {
-      tts.TtsSession._instance = null;
-    }
+    if (tts.TtsSession) tts.TtsSession._instance = null;
     piperSession = await tts.TtsSession.create({
       voiceId,
       wasmPaths: PIPER_WASM_PATHS,
@@ -153,7 +305,6 @@
       }
     });
     piperStoredIds.add(voiceId);
-    // Pre-cargar sesión ONNX en RAM para que la primera respuesta sea instantánea
     await ensurePiperSession(voiceId);
     return true;
   }
@@ -170,120 +321,119 @@
     wavMemoryCache.clear();
   }
 
-  function shouldUsePiper() {
-    return state.ttsEngine === 'piper' && isPiperVoiceInstalled(state.piperVoiceId);
+  function synthesizePiperQueued(text, mySessionId) {
+    const cacheKey = `pip|${state.piperVoiceId}|${text}`;
+    if (wavMemoryCache.has(cacheKey)) {
+      return Promise.resolve(wavMemoryCache.get(cacheKey));
+    }
+    const job = piperSynthChain.then(async () => {
+      if (mySessionId !== speechSessionId) return null;
+      const session = await ensurePiperSession(state.piperVoiceId);
+      if (mySessionId !== speechSessionId) return null;
+      const wavBlob = await session.predict(text);
+      if (mySessionId !== speechSessionId) return null;
+      if (wavMemoryCache.size > 28) {
+        const firstKey = wavMemoryCache.keys().next().value;
+        wavMemoryCache.delete(firstKey);
+      }
+      wavMemoryCache.set(cacheKey, wavBlob);
+      return wavBlob;
+    }).catch((err) => {
+      console.warn('Error Piper:', err);
+      return null;
+    });
+    piperSynthChain = job.then(() => {}, () => {});
+    return job;
   }
 
   /* ------------------------------------------------------------
-     COLA PIPELINED PIPER (Sintetiza WAV #2 mientras suena WAV #1)
+     REPRODUCTOR CONTINUO ORDENADO DE WAV (<audio>)
      ------------------------------------------------------------ */
-  async function pumpPiperSynthesis(mySessionId) {
-    if (piperSynthRunning) return;
-    piperSynthRunning = true;
+  async function pumpWavPlayback(mySessionId) {
+    if (wavPlayRunning || mySessionId !== speechSessionId) return;
+    wavPlayRunning = true;
 
     try {
-      while (piperTextQueue.length > 0 && mySessionId === speechSessionId) {
-        const text = piperTextQueue.shift();
-        if (!text) continue;
+      while (wavPromiseQueue.length > 0 && mySessionId === speechSessionId) {
+        const item = wavPromiseQueue.shift();
+        if (!item) continue;
 
-        const cacheKey = `${state.piperVoiceId}|${text}`;
-        let wavBlob = wavMemoryCache.get(cacheKey);
+        const blob = await item.promise;
+        if (mySessionId !== speechSessionId) break;
 
-        if (!wavBlob) {
-          const session = await ensurePiperSession(state.piperVoiceId);
-          if (mySessionId !== speechSessionId) break;
-          wavBlob = await session.predict(text);
-          if (mySessionId !== speechSessionId) break;
-          if (wavMemoryCache.size > 24) {
-            const firstKey = wavMemoryCache.keys().next().value;
-            wavMemoryCache.delete(firstKey);
+        if (!blob) {
+          // Si falló la síntesis online de este trozo, reproducirlo con voz del sistema como contingencia
+          if (item.fallbackText) {
+            systemPendingQueue.push(item.fallbackText);
+            flushSystemQueue(0);
           }
-          wavMemoryCache.set(cacheKey, wavBlob);
+          continue;
         }
 
-        if (mySessionId !== speechSessionId) break;
-        piperAudioQueue.push(wavBlob);
-        pumpPiperPlayback(mySessionId);
-      }
-    } catch (err) {
-      console.warn('Error en síntesis Piper local:', err);
-      if (mySessionId === speechSessionId && !piperPlayRunning && piperAudioQueue.length === 0) {
-        state.isSpeaking = false;
-        notifyStatus();
+        await playSingleWavBlob(blob, mySessionId);
       }
     } finally {
-      piperSynthRunning = false;
-      if (piperTextQueue.length > 0 && mySessionId === speechSessionId) {
-        pumpPiperSynthesis(mySessionId);
+      wavPlayRunning = false;
+      if (mySessionId === speechSessionId) {
+        if (wavPromiseQueue.length > 0) {
+          pumpWavPlayback(mySessionId);
+        } else if (!synth || (!synth.speaking && !synth.pending)) {
+          state.isSpeaking = false;
+          notifyStatus();
+        }
       }
     }
   }
 
-  function pumpPiperPlayback(mySessionId) {
-    if (piperPlayRunning || mySessionId !== speechSessionId) return;
-    if (piperAudioQueue.length === 0) {
-      if (!piperSynthRunning && piperTextQueue.length === 0) {
-        state.isSpeaking = false;
-        notifyStatus();
+  function playSingleWavBlob(blob, mySessionId) {
+    return new Promise((resolve) => {
+      if (mySessionId !== speechSessionId) {
+        resolve();
+        return;
       }
-      return;
-    }
 
-    const blob = piperAudioQueue.shift();
-    if (!blob) {
-      pumpPiperPlayback(mySessionId);
-      return;
-    }
-
-    piperPlayRunning = true;
-    state.isSpeaking = true;
-    speakingPulseSeed = Math.random() * 10;
-    notifyStatus();
-
-    if (currentAudioUrl) {
-      URL.revokeObjectURL(currentAudioUrl);
-      currentAudioUrl = null;
-    }
-
-    currentAudioUrl = URL.createObjectURL(blob);
-    audioEl.src = currentAudioUrl;
-    audioEl.playbackRate = state.voiceRate || 1.02;
-
-    if (audioCtx && audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(() => {});
-    }
-
-    const onDone = () => {
-      audioEl.onended = null;
-      audioEl.onerror = null;
-      piperPlayRunning = false;
       if (currentAudioUrl) {
         URL.revokeObjectURL(currentAudioUrl);
         currentAudioUrl = null;
       }
-      if (mySessionId !== speechSessionId) return;
-      if (piperAudioQueue.length > 0) {
-        pumpPiperPlayback(mySessionId);
-      } else if (!piperSynthRunning && piperTextQueue.length === 0) {
-        state.isSpeaking = false;
-        notifyStatus();
+
+      currentAudioUrl = URL.createObjectURL(blob);
+      audioEl.src = currentAudioUrl;
+      audioEl.playbackRate = state.voiceRate || 1.02;
+
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
       }
-    };
 
-    audioEl.onended = onDone;
-    audioEl.onerror = onDone;
+      state.isSpeaking = true;
+      speakingPulseSeed = Math.random() * 10;
+      notifyStatus();
 
-    const playPromise = audioEl.play();
-    if (playPromise && playPromise.catch) {
-      playPromise.catch((err) => {
-        console.warn('Audio play bloqueado:', err);
-        onDone();
-      });
-    }
+      const cleanup = () => {
+        audioEl.onended = null;
+        audioEl.onerror = null;
+        if (currentAudioUrl) {
+          URL.revokeObjectURL(currentAudioUrl);
+          currentAudioUrl = null;
+        }
+        resolve();
+      };
+
+      audioEl.onended = cleanup;
+      audioEl.onerror = cleanup;
+
+      const playPromise = audioEl.play();
+      if (playPromise && playPromise.catch) {
+        playPromise.catch((err) => {
+          console.warn('Reproducción de audio bloqueada:', err);
+          cleanup();
+        });
+      }
+    });
   }
 
   /* ------------------------------------------------------------
-     MOTOR 2: WEB SPEECH API (RESPALDO DEL SISTEMA)
+     MOTOR 3: WEB SPEECH API (RESPALDO DEL SISTEMA)
      ------------------------------------------------------------ */
   function loadVoices() {
     if (!synth) return [];
@@ -310,10 +460,7 @@
     const pool = localEs.length > 0 ? localEs : voices;
 
     const preferredPatterns = [
-      /es[-_]ar/i,
-      /es[-_]es/i,
-      /es[-_]mx/i,
-      /es[-_]us/i,
+      /es[-_]ar/i, /es[-_]es/i, /es[-_]mx/i, /es[-_]us/i,
       /helena|sabina|elena|monica|paulina|dalia|ximena|google/i
     ];
     for (const pat of preferredPatterns) {
@@ -357,7 +504,7 @@
       if (synth.paused && state.isSpeaking) {
         try { synth.resume(); } catch (_) {}
       }
-      if (!synth.speaking && !synth.pending && activeUtterances.size === 0 && systemPendingQueue.length === 0) {
+      if (!synth.speaking && !synth.pending && activeUtterances.size === 0 && systemPendingQueue.length === 0 && !wavPlayRunning) {
         state.isSpeaking = false;
         clearWatchdog();
         notifyStatus();
@@ -392,7 +539,7 @@
       const finishOne = () => {
         activeUtterances.delete(utt);
         if (sessionId !== speechSessionId) return;
-        if (activeUtterances.size === 0 && systemPendingQueue.length === 0 && !synth.speaking && !synth.pending) {
+        if (activeUtterances.size === 0 && systemPendingQueue.length === 0 && !synth.speaking && !synth.pending && !wavPlayRunning) {
           state.isSpeaking = false;
           clearWatchdog();
           notifyStatus();
@@ -460,11 +607,11 @@
       const matches = [...slice.matchAll(/(?<!\b\d)([.!?…])(?=\s|$)/g)];
       if (matches.length > 0) {
         const last = matches[matches.length - 1];
-        if (last.index >= 45) cutIdx = last.index + 1;
+        if (last.index >= 40) cutIdx = last.index + 1;
       }
       if (cutIdx === -1) {
         const commaIdx = Math.max(slice.lastIndexOf('; '), slice.lastIndexOf(', '), slice.lastIndexOf(': '));
-        if (commaIdx >= 60) cutIdx = commaIdx + 1;
+        if (commaIdx >= 55) cutIdx = commaIdx + 1;
       }
       if (cutIdx === -1) {
         const spIdx = slice.lastIndexOf(' ');
@@ -484,19 +631,40 @@
     }
   }
 
+  function resolveActiveEngine() {
+    if (state.ttsEngine === 'gemini' && state.apiKey) return 'gemini';
+    if (state.ttsEngine === 'piper' && isPiperVoiceInstalled(state.piperVoiceId)) return 'piper';
+    if (state.ttsEngine === 'gemini' && !state.apiKey && isPiperVoiceInstalled(state.piperVoiceId)) return 'piper';
+    return 'system';
+  }
+
   function dispatchBlocks(blocks, delayIfSystem = 0) {
     if (!blocks.length) return;
+    const engine = resolveActiveEngine();
+    const mySession = speechSessionId;
 
-    if (shouldUsePiper()) {
-      const mySession = speechSessionId;
-      blocks.forEach((b) => piperTextQueue.push(b));
-      pumpPiperSynthesis(mySession);
+    if (engine === 'gemini') {
+      blocks.forEach((b) => {
+        // Dispara solicitudes en paralelo manteniendo el orden estricto de reproducción
+        const promise = synthesizeGeminiTts(b, mySession);
+        wavPromiseQueue.push({ promise, fallbackText: b });
+      });
+      pumpWavPlayback(mySession);
+      return;
+    }
+
+    if (engine === 'piper') {
+      blocks.forEach((b) => {
+        const promise = synthesizePiperQueued(b, mySession);
+        wavPromiseQueue.push({ promise, fallbackText: b });
+      });
+      pumpWavPlayback(mySession);
       return;
     }
 
     if (state.ttsEngine === 'piper' && !piperHintShown) {
       piperHintShown = true;
-      V.showToast('Descargue la voz local Piper en Ajustes → Voz para audio 100% fluido.', 4200);
+      V.showToast('Descargue la voz local Piper en Ajustes o elija Gemini TTS.', 4000);
     }
 
     blocks.forEach((b) => systemPendingQueue.push(b));
@@ -515,7 +683,8 @@
       needCancelDelay = !!wasActive;
     }
 
-    const maxLen = shouldUsePiper() ? 240 : 220;
+    const engine = resolveActiveEngine();
+    const maxLen = engine === 'gemini' ? 280 : 220;
     const blocks = splitIntoFluidBlocks(cleaned, maxLen);
     dispatchBlocks(blocks, needCancelDelay ? 60 : 0);
   }
@@ -524,19 +693,22 @@
     if (!state.voiceEnabled || state.isSuspended) return;
     streamBuffer += chunk;
 
-    const minChars = shouldUsePiper() ? 55 : 75;
+    const engine = resolveActiveEngine();
+    // Con Gemini TTS, empezar apenas llega la primera oración (>= 24 chars) para arranque ultra rápido!
+    const minChars = engine === 'gemini' ? 24 : (engine === 'piper' ? 55 : 75);
     if (streamBuffer.length < minChars) return;
 
-    const match = streamBuffer.match(/^([\s\S]{48,}?(?<!\b\d)[.!?…])(?:\s+|\n+|$)/);
-    if (match) {
+    const match = streamBuffer.match(/^([\s\S]+?(?<!\b\d)[.!?…])(?:\s+|\n+|$)/);
+    if (match && match[1].trim().length >= minChars) {
       const sentence = cleanTextForSpeech(match[1]);
       streamBuffer = streamBuffer.slice(match[0].length);
       if (sentence) {
-        dispatchBlocks(splitIntoFluidBlocks(sentence, 220), 0);
+        dispatchBlocks(splitIntoFluidBlocks(sentence, engine === 'gemini' ? 260 : 210), 0);
       }
-    } else if (streamBuffer.length >= 200) {
-      const cutAt = streamBuffer.lastIndexOf(' ', 185);
-      const idx = cutAt > 80 ? cutAt : 185;
+    } else if (streamBuffer.length >= (engine === 'gemini' ? 160 : 200)) {
+      const limit = engine === 'gemini' ? 145 : 185;
+      const cutAt = streamBuffer.lastIndexOf(' ', limit);
+      const idx = cutAt > 60 ? cutAt : limit;
       const part = cleanTextForSpeech(streamBuffer.slice(0, idx));
       streamBuffer = streamBuffer.slice(idx).trimStart();
       if (part) dispatchBlocks([part], 0);
@@ -551,7 +723,7 @@
     const rem = cleanTextForSpeech(streamBuffer);
     streamBuffer = '';
     if (rem) {
-      dispatchBlocks(splitIntoFluidBlocks(rem, 220), 0);
+      dispatchBlocks(splitIntoFluidBlocks(rem, 260), 0);
     }
   }
 
@@ -560,10 +732,15 @@
     clearTimeout(startDelayTimer);
     clearWatchdog();
 
-    // Detener Piper
-    piperTextQueue = [];
-    piperAudioQueue = [];
-    piperPlayRunning = false;
+    // Cancelar solicitudes Gemini TTS en vuelo
+    activeWavAbortControllers.forEach((c) => {
+      try { c.abort(); } catch (_) {}
+    });
+    activeWavAbortControllers.clear();
+
+    // Detener cola WAV (Gemini / Piper)
+    wavPromiseQueue = [];
+    wavPlayRunning = false;
     try {
       audioEl.pause();
       audioEl.currentTime = 0;
@@ -587,11 +764,11 @@
     notifyStatus();
   }
 
-  // Energía vocal: amplitud real de AnalyserNode (Piper) o cadencia silábica (Web Speech)
+  // Energía vocal real (AnalyserNode para Gemini TTS / Piper) o cadencia silábica (Web Speech)
   function getLiveVoiceEnergy(tSec) {
     if (!state.isSpeaking || state.isSuspended) return 0;
 
-    if (piperPlayRunning && analyser && analyserData && !audioEl.paused) {
+    if (wavPlayRunning && analyser && analyserData && !audioEl.paused) {
       analyser.getByteTimeDomainData(analyserData);
       let sum = 0;
       for (let i = 0; i < analyserData.length; i++) {
@@ -599,7 +776,7 @@
         sum += v * v;
       }
       const rms = Math.sqrt(sum / analyserData.length);
-      return Math.min(1, rms * 3.6);
+      return Math.min(1, rms * 3.8);
     }
 
     const t = tSec + speakingPulseSeed;
@@ -694,13 +871,8 @@
     }
   }
 
-  // Verificar en segundo plano si ya existe una voz Piper guardada en el teléfono
-  refreshStoredPiperVoices().then(() => {
-    if (state.ttsEngine === 'piper' && isPiperVoiceInstalled(state.piperVoiceId)) {
-      // Pre-cargar modelo en segundo plano sin bloquear UI
-      ensurePiperSession(state.piperVoiceId).catch(() => {});
-    }
-  });
+  // Verificar si ya hay voz Piper almacenada en OPFS
+  refreshStoredPiperVoices();
 
   window.Viernes.voice = {
     unlockAudio,

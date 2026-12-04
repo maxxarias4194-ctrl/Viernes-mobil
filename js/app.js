@@ -31,7 +31,8 @@
       'weatherMetaGrid', 'weatherForecast', 'btnAskWeatherChat',
       'settingsSheet', 'btnCloseSettingsSheet', 'apiKeyInput', 'btnToggleKeyVis', 'modelSelect',
       'chkVoiceEnabled', 'chkAutoGreet', 'chkBatterySaver',
-      'ttsEngineSelect', 'piperSettingsBlock', 'piperVoiceSelect', 'piperStatusText',
+      'ttsEngineSelect', 'geminiTtsSettingsBlock', 'geminiVoiceSelect', 'geminiVoiceStyleSelect',
+      'piperSettingsBlock', 'piperVoiceSelect', 'piperStatusText',
       'piperProgressTrack', 'piperProgressFill', 'btnDownloadPiper', 'btnDeletePiper',
       'systemVoiceBlock', 'voiceSelect', 'voiceRateRange', 'voiceRateValue',
       'btnTestVoice', 'btnSaveSettings',
@@ -552,22 +553,23 @@
 
   async function refreshPiperSettingsUI() {
     if (!el.ttsEngineSelect) return;
-    const isPiper = el.ttsEngineSelect.value === 'piper';
-    el.piperSettingsBlock.style.display = isPiper ? 'flex' : 'none';
-    el.systemVoiceBlock.style.display = isPiper ? 'none' : 'flex';
-    if (!isPiper) return;
+    const engine = el.ttsEngineSelect.value;
+    if (el.geminiTtsSettingsBlock) el.geminiTtsSettingsBlock.style.display = engine === 'gemini' ? 'flex' : 'none';
+    el.piperSettingsBlock.style.display = engine === 'piper' ? 'flex' : 'none';
+    el.systemVoiceBlock.style.display = engine === 'system' ? 'flex' : 'none';
+    if (engine !== 'piper') return;
 
     const selectedId = el.piperVoiceSelect.value;
     await V.voice.refreshStoredPiperVoices();
     const installed = V.voice.isPiperVoiceInstalled(selectedId);
 
     if (installed) {
-      el.piperStatusText.textContent = '✓ Voz neuronal instalada offline en este teléfono (sin cortes).';
+      el.piperStatusText.textContent = '✓ Voz offline instalada en este teléfono.';
       el.piperStatusText.style.color = 'var(--theme-soft)';
       el.btnDownloadPiper.textContent = '✓ Instalada (Reinstalar)';
       el.btnDeletePiper.style.display = 'inline-flex';
     } else {
-      el.piperStatusText.textContent = 'No descargada aún (descarga única ~60 MB, queda guardada offline).';
+      el.piperStatusText.textContent = 'No descargada aún (se guarda offline en el navegador).';
       el.piperStatusText.style.color = 'var(--text-muted)';
       el.btnDownloadPiper.textContent = '⬇️ Descargar Voz Local';
       el.btnDeletePiper.style.display = 'none';
@@ -580,8 +582,10 @@
     el.chkVoiceEnabled.checked = state.voiceEnabled;
     el.chkAutoGreet.checked = state.autoGreet;
     el.chkBatterySaver.checked = state.batterySaver;
-    if (el.ttsEngineSelect) el.ttsEngineSelect.value = state.ttsEngine || 'piper';
-    if (el.piperVoiceSelect) el.piperVoiceSelect.value = state.piperVoiceId || 'es_MX-claude-high';
+    if (el.ttsEngineSelect) el.ttsEngineSelect.value = state.ttsEngine || 'gemini';
+    if (el.geminiVoiceSelect) el.geminiVoiceSelect.value = state.geminiVoice || 'Kore';
+    if (el.geminiVoiceStyleSelect) el.geminiVoiceStyleSelect.value = state.geminiVoiceStyle || 'neutro';
+    if (el.piperVoiceSelect) el.piperVoiceSelect.value = state.piperVoiceId || 'es_ES-carlfm-x_low';
     el.voiceRateRange.value = state.voiceRate;
     el.voiceRateValue.textContent = `${state.voiceRate.toFixed(2)}x`;
     V.voice.loadVoices();
@@ -876,7 +880,10 @@
 
     el.btnTestVoice.addEventListener('click', () => {
       V.voice.unlockAudio();
+      state.apiKey = el.apiKeyInput.value.trim() || state.apiKey;
       state.ttsEngine = el.ttsEngineSelect ? el.ttsEngineSelect.value : state.ttsEngine;
+      state.geminiVoice = el.geminiVoiceSelect ? el.geminiVoiceSelect.value : state.geminiVoice;
+      state.geminiVoiceStyle = el.geminiVoiceStyleSelect ? el.geminiVoiceStyleSelect.value : state.geminiVoiceStyle;
       state.piperVoiceId = el.piperVoiceSelect ? el.piperVoiceSelect.value : state.piperVoiceId;
       state.voiceName = el.voiceSelect.value;
       state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.02;
@@ -891,8 +898,10 @@
       state.voiceEnabled = el.chkVoiceEnabled.checked;
       state.autoGreet = el.chkAutoGreet.checked;
       state.batterySaver = el.chkBatterySaver.checked;
-      state.ttsEngine = el.ttsEngineSelect ? el.ttsEngineSelect.value : 'piper';
-      state.piperVoiceId = el.piperVoiceSelect ? el.piperVoiceSelect.value : 'es_MX-claude-high';
+      state.ttsEngine = el.ttsEngineSelect ? el.ttsEngineSelect.value : 'gemini';
+      state.geminiVoice = el.geminiVoiceSelect ? el.geminiVoiceSelect.value : 'Kore';
+      state.geminiVoiceStyle = el.geminiVoiceStyleSelect ? el.geminiVoiceStyleSelect.value : 'neutro';
+      state.piperVoiceId = el.piperVoiceSelect ? el.piperVoiceSelect.value : 'es_ES-carlfm-x_low';
       state.voiceName = el.voiceSelect.value;
       state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.02;
 
@@ -902,6 +911,8 @@
       localStorage.setItem('viernes_mobile_auto_greet', String(state.autoGreet));
       localStorage.setItem('viernes_mobile_battery_saver', String(state.batterySaver));
       localStorage.setItem('viernes_mobile_tts_engine', state.ttsEngine);
+      localStorage.setItem('viernes_mobile_gemini_voice', state.geminiVoice);
+      localStorage.setItem('viernes_mobile_gemini_style', state.geminiVoiceStyle);
       localStorage.setItem('viernes_mobile_piper_voice', state.piperVoiceId);
       localStorage.setItem('viernes_mobile_voice_name', state.voiceName);
       localStorage.setItem('viernes_mobile_voice_rate', String(state.voiceRate));
