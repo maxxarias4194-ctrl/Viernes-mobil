@@ -3,7 +3,7 @@
    - Network-First para HTML/CSS/JS (siempre actualizado, nunca mezcla versiones)
    - Cache-First para avatares e íconos (rápido y offline)
    ============================================================ */
-const CACHE_NAME = 'viernes-mobil-v9';
+const CACHE_NAME = 'viernes-mobil-v10';
 
 const STATIC_ASSETS = [
   './icons/icon-192.png',

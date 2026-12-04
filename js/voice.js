@@ -1,9 +1,8 @@
 /* ============================================================
-   VIERNES MOBIL — Motor de Voz: Gemini 3.8 Flash-Lite TTS Streaming
-   - Streaming PCM en tiempo real (stream: true, audio/l16 24kHz)
-   - Reproducción continua vía Web Audio API (arranque rápido ~0.5-1s)
-   - Cola estrictamente secuencial (cero 429, nunca salta el inicio)
-   - Sincronización labial real vía AnalyserNode
+   VIERNES MOBIL — Motor de Voz: Gemini 3.8 Flash-Lite TTS (v10)
+   - Reproducción WAV nativa por <audio> (inmune a suspensión de AudioContext)
+   - Cola secuencial rápida (1.ª oración al instante + resto en 1 llamada)
+   - Diagnóstico visible en tiempo real (modelo, latencia ms o error HTTP exacto)
    - Micrófono Android (Web SpeechRecognition)
    ============================================================ */
 (function () {
@@ -28,47 +27,65 @@
   let onStatusChangeCallback = null;
   let speechSessionId = 0;
 
-  // Cola estrictamente secuencial de textos a sintetizar (máximo 1 petición TTS en vuelo)
+  // Cola secuencial de textos -> WAV -> <audio>
   let textQueue = [];
-  let queueWorkerRunning = false;
+  let audioQueue = [];
+  let synthWorkerRunning = false;
+  let playWorkerRunning = false;
+  let currentAudioUrl = null;
+  const wavMemoryCache = new Map();
   const activeAbortControllers = new Set();
 
-  // Web Audio API (streaming PCM continuo sin cortes + AnalyserNode real)
+  // Único elemento <audio> desbloqueado para Chrome Android
+  const audioEl = new Audio();
+  audioEl.preload = 'auto';
+  audioEl.playsInline = true;
+
   let audioCtx = null;
   let analyser = null;
   let analyserData = null;
-  let nextPlayTime = 0;
-  const activeSources = new Set();
-  const pcmMemoryCache = new Map(); // cache Float32Array para saludos / pruebas repetidas
+  let audioUnlocked = false;
+  let lastDiagnostic = '';
 
-  function ensureAudioContext() {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    if (!audioCtx) {
-      audioCtx = new AC();
-      analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.72;
-      analyserData = new Uint8Array(analyser.frequencyBinCount);
-      analyser.connect(audioCtx.destination);
+  function setDiagnostic(msg, isError = false) {
+    lastDiagnostic = msg;
+    const diagEl = document.getElementById('voiceDiagText');
+    if (diagEl) {
+      diagEl.textContent = msg;
+      diagEl.style.color = isError ? '#fda4af' : 'var(--theme-soft)';
     }
-    if (audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(() => {});
-    }
-    return audioCtx;
   }
 
   function unlockAudio() {
-    const ctx = ensureAudioContext();
-    if (!ctx) return;
+    if (!audioUnlocked) {
+      audioUnlocked = true;
+      try {
+        const silentWav = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+        audioEl.src = silentWav;
+        const p = audioEl.play();
+        if (p && p.catch) p.catch(() => {});
+      } catch (_) {}
+    }
+
+    // AnalyserNode opcional (solo si AudioContext arranca bien; nunca bloquea <audio>)
     try {
-      // Buffer silencioso de 1 sample para desbloquear audio en Chrome Android al primer toque
-      const buf = ctx.createBuffer(1, 1, 24000);
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(ctx.destination);
-      src.start(0);
-    } catch (_) {}
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC && !audioCtx) {
+        audioCtx = new AC();
+        const srcNode = audioCtx.createMediaElementSource(audioEl);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.72;
+        analyserData = new Uint8Array(analyser.frequencyBinCount);
+        srcNode.connect(analyser);
+        analyser.connect(audioCtx.destination);
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+    } catch (_) {
+      analyser = null;
+    }
   }
 
   function base64ToUint8Array(b64) {
@@ -79,294 +96,254 @@
     return bytes;
   }
 
-  function pcm16BytesToFloat32(bytes) {
-    const sampleCount = Math.floor(bytes.byteLength / 2);
-    const float32 = new Float32Array(sampleCount);
-    const view = new DataView(bytes.buffer, bytes.byteOffset, sampleCount * 2);
-    for (let i = 0; i < sampleCount; i++) {
-      float32[i] = view.getInt16(i * 2, true) / 32768;
-    }
-    return float32;
-  }
-
-  function scheduleFloat32Chunk(float32, sampleRate, mySessionId) {
-    if (!float32 || !float32.length || mySessionId !== speechSessionId) return;
-    const ctx = ensureAudioContext();
-    if (!ctx) return;
-
-    const rate = state.voiceRate || 1.02;
-    const audioBuf = ctx.createBuffer(1, float32.length, sampleRate);
-    audioBuf.copyToChannel(float32, 0);
-
-    const src = ctx.createBufferSource();
-    src.buffer = audioBuf;
-    src.playbackRate.value = rate;
-    src.connect(analyser || ctx.destination);
-
-    const now = ctx.currentTime;
-    if (nextPlayTime < now + 0.025) {
-      nextPlayTime = now + 0.035;
-    }
-
-    const startAt = nextPlayTime;
-    nextPlayTime += audioBuf.duration / rate;
-
-    activeSources.add(src);
-    if (!state.isSpeaking) {
-      state.isSpeaking = true;
-      speakingPulseSeed = Math.random() * 10;
-      notifyStatus();
-    }
-
-    src.onended = () => {
-      activeSources.delete(src);
-      if (mySessionId !== speechSessionId) return;
-      if (activeSources.size === 0 && !queueWorkerRunning && textQueue.length === 0) {
-        state.isSpeaking = false;
-        notifyStatus();
-      }
+  function wrapPcm16ToWav(pcmBytes, sampleRate = 24000, numChannels = 1) {
+    const header = new ArrayBuffer(44);
+    const view = new DataView(header);
+    const writeStr = (off, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
     };
-
-    try {
-      src.start(startAt);
-    } catch (_) {
-      activeSources.delete(src);
-    }
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + pcmBytes.byteLength, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * numChannels * 2, true);
+    view.setUint16(32, numChannels * 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, pcmBytes.byteLength, true);
+    return new Blob([header, pcmBytes], { type: 'audio/wav' });
   }
 
-  function concatFloat32Arrays(arrays) {
-    let total = 0;
-    for (const a of arrays) total += a.length;
-    const out = new Float32Array(total);
-    let offset = 0;
-    for (const a of arrays) {
-      out.set(a, offset);
-      offset += a.length;
-    }
-    return out;
-  }
-
-  async function playWavOrPcmFallback(b64, mimeType, mySessionId) {
-    if (mySessionId !== speechSessionId) return;
+  function audioBase64ToBlob(b64, mimeType = 'audio/wav') {
     const bytes = base64ToUint8Array(b64);
-    const isRiff = bytes.length > 44 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
-
-    if (isRiff) {
-      const ctx = ensureAudioContext();
-      if (!ctx) return;
-      try {
-        const decoded = await ctx.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-        if (mySessionId !== speechSessionId) return;
-        const ch = decoded.getChannelData(0);
-        scheduleFloat32Chunk(ch, decoded.sampleRate, mySessionId);
-        return;
-      } catch (_) {}
-    }
-
-    const rateMatch = String(mimeType || '').match(/rate=(\d+)/i);
-    const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
-    const pcmData = isRiff ? bytes.subarray(44) : bytes;
-    scheduleFloat32Chunk(pcm16BytesToFloat32(pcmData), sampleRate, mySessionId);
+    const isRiff = bytes.length > 4 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
+    if (isRiff) return new Blob([bytes], { type: 'audio/wav' });
+    if (/mpeg|mp3|ogg|webm|mp4/i.test(mimeType)) return new Blob([bytes], { type: mimeType });
+    const rateMatch = String(mimeType).match(/rate=(\d+)/i);
+    const rate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+    return wrapPcm16ToWav(bytes, rate, 1);
   }
 
-  async function streamSingleTtsRequest(text, mySessionId) {
-    if (!state.apiKey || mySessionId !== speechSessionId) return;
+  function extractAudioFromInteraction(json) {
+    const items = [];
+    if (Array.isArray(json?.steps)) {
+      for (const step of json.steps) {
+        if (Array.isArray(step?.content)) items.push(...step.content);
+      }
+    }
+    if (Array.isArray(json?.outputs)) {
+      items.push(...json.outputs);
+    }
+    const audioItems = items.filter((c) => c && c.type === 'audio' && c.data);
+    if (audioItems.length > 0) {
+      const last = audioItems[audioItems.length - 1];
+      return { data: last.data, mimeType: last.mime_type || last.mimeType || 'audio/wav' };
+    }
+    const part = json?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+    if (part) {
+      return { data: part.inlineData.data, mimeType: part.inlineData.mimeType || 'audio/L16;rate=24000' };
+    }
+    return null;
+  }
+
+  async function synthesizeGeminiWav(text, mySessionId) {
+    if (!state.apiKey || mySessionId !== speechSessionId) return null;
 
     const voice = state.geminiVoice || 'Kore';
     const styleKey = state.geminiVoiceStyle || 'neutro';
     const stylePrompt = GEMINI_STYLE_PROMPTS[styleKey] || GEMINI_STYLE_PROMPTS.neutro;
     const cacheKey = `${voice}|${styleKey}|${text}`;
 
-    // Reproducción instantánea si ya está en caché (ej. saludo o prueba)
-    if (pcmMemoryCache.has(cacheKey)) {
-      const cached = pcmMemoryCache.get(cacheKey);
-      scheduleFloat32Chunk(cached.samples, cached.sampleRate, mySessionId);
-      return;
+    if (wavMemoryCache.has(cacheKey)) {
+      setDiagnostic(`✓ Caché instantánea (${voice})`);
+      return wavMemoryCache.get(cacheKey);
     }
 
     const ctrl = new AbortController();
     activeAbortControllers.add(ctrl);
+    const t0 = performance.now();
 
-    const buildBody = (modelName, useStream) => JSON.stringify({
-      model: modelName,
-      input: [{
-        type: 'user_input',
-        content: [{
-          type: 'text',
-          text,
-          annotations: [{
-            type: 'speech_metadata',
-            style: stylePrompt
-          }]
-        }]
-      }],
-      response_format: { type: 'audio' },
-      generation_config: {
-        speech_config: [{ voice }]
-      },
-      ...(useStream ? { stream: true } : {})
-    });
-
-    const postInteractions = (modelName, useStream) =>
-      fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    const callModel = async (modelName) => {
+      return await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-goog-api-key': state.apiKey
         },
-        body: buildBody(modelName, useStream),
+        body: JSON.stringify({
+          model: modelName,
+          input: [{
+            type: 'user_input',
+            content: [{
+              type: 'text',
+              text,
+              annotations: [{
+                type: 'speech_metadata',
+                style: stylePrompt
+              }]
+            }]
+          }],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [{ voice }]
+          }
+        }),
         signal: ctrl.signal
       });
+    };
+
+    const modelsToTry = ['gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview', 'gemini-3.8-flash-tts'];
+    let lastErrText = '';
 
     try {
-      let res = await postInteractions('gemini-3.8-flash-lite-tts', true);
+      let okRes = null;
+      let usedModel = modelsToTry[0];
 
-      // Reintento breve si hay limitación transitoria (429/503) o fallback a flash-tts
-      if (!res.ok && (res.status === 429 || res.status === 503)) {
-        await new Promise((r) => setTimeout(r, 450));
-        if (mySessionId !== speechSessionId) return;
-        res = await postInteractions('gemini-3.8-flash-lite-tts', true);
-      }
-      if (!res.ok && (res.status === 404 || res.status === 503 || res.status === 429)) {
-        res = await postInteractions('gemini-3.8-flash-tts', true);
-      }
-      if (!res.ok) {
-        throw new Error(`Gemini TTS HTTP ${res.status}`);
-      }
-
-      const contentType = res.headers.get('content-type') || '';
-
-      // Si el servidor devolvió JSON unario en vez de SSE, reproducirlo completo
-      if (contentType.includes('application/json')) {
-        const json = await res.json();
-        const items = [];
-        if (Array.isArray(json?.steps)) {
-          for (const s of json.steps) if (Array.isArray(s?.content)) items.push(...s.content);
+      for (const m of modelsToTry) {
+        if (mySessionId !== speechSessionId) return null;
+        setDiagnostic(`⏳ Generando voz con ${m}...`);
+        const res = await callModel(m);
+        if (res.ok) {
+          okRes = res;
+          usedModel = m;
+          break;
         }
-        if (Array.isArray(json?.outputs)) items.push(...json.outputs);
-        const audio = items.reverse().find((c) => c && c.type === 'audio' && c.data);
-        if (audio) {
-          await playWavOrPcmFallback(audio.data, audio.mime_type || audio.mimeType, mySessionId);
-        }
-        return;
+        let detail = res.statusText || '';
+        try {
+          const errJson = await res.json();
+          detail = errJson?.error?.message || detail;
+        } catch (_) {}
+        lastErrText = `${m} → HTTP ${res.status}: ${detail.slice(0, 120)}`;
+        // Si es error de llave/permiso (401/403), no reintentar otros modelos
+        if (res.status === 401 || res.status === 403) break;
       }
 
-      // Lectura SSE en tiempo real: reproduce cada chunk PCM conforme llega!
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let sseBuffer = '';
-      let leftoverByte = null;
-      let sampleRate = 24000;
-      const recordedChunks = [];
-
-      const handleAudioBase64 = (b64, mime) => {
-        if (mySessionId !== speechSessionId || !b64) return;
-        if (mime) {
-          const rm = String(mime).match(/rate=(\d+)/i);
-          if (rm) sampleRate = parseInt(rm[1], 10);
-        }
-
-        let raw = base64ToUint8Array(b64);
-        // Si el primer chunk viniera con cabecera RIFF WAV, saltar los 44 bytes
-        if (recordedChunks.length === 0 && raw.length > 44 && raw[0] === 0x52 && raw[1] === 0x49 && raw[2] === 0x46 && raw[3] === 0x46) {
-          raw = raw.subarray(44);
-        }
-
-        // Unir byte impar sobrante del paquete anterior (evita chasquidos PCM 16-bit)
-        let bytes = raw;
-        if (leftoverByte !== null) {
-          const merged = new Uint8Array(raw.length + 1);
-          merged[0] = leftoverByte;
-          merged.set(raw, 1);
-          bytes = merged;
-          leftoverByte = null;
-        }
-        if (bytes.length % 2 === 1) {
-          leftoverByte = bytes[bytes.length - 1];
-          bytes = bytes.subarray(0, bytes.length - 1);
-        }
-        if (bytes.length < 2) return;
-
-        const float32 = pcm16BytesToFloat32(bytes);
-        recordedChunks.push(float32);
-        scheduleFloat32Chunk(float32, sampleRate, mySessionId);
-      };
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done || mySessionId !== speechSessionId) break;
-
-        sseBuffer += decoder.decode(value, { stream: true });
-        const lines = sseBuffer.split('\n');
-        sseBuffer = lines.pop();
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed || !trimmed.startsWith('data:')) continue;
-          const payload = trimmed.slice(5).trim();
-          if (!payload || payload === '[DONE]') continue;
-
-          try {
-            const ev = JSON.parse(payload);
-            // 1. Primer paquete de audio puede llegar dentro de step.start (step.content[])
-            if (ev?.event_type === 'step.start' && Array.isArray(ev?.step?.content)) {
-              for (const item of ev.step.content) {
-                if (item && item.type === 'audio' && item.data) {
-                  handleAudioBase64(item.data, item.mime_type || item.mimeType);
-                }
-              }
-            } else if (ev?.delta?.type === 'audio' && ev.delta.data) {
-              // 2. Paquetes sucesivos llegan en step.delta / content.delta
-              handleAudioBase64(ev.delta.data, ev.delta.mime_type || ev.delta.mimeType);
-            } else if (ev?.event_type === 'step.stop' && recordedChunks.length === 0 && Array.isArray(ev?.step?.content)) {
-              // 3. Respaldo si solo envió el audio completo al cierre
-              for (const item of ev.step.content) {
-                if (item && item.type === 'audio' && item.data) {
-                  handleAudioBase64(item.data, item.mime_type || item.mimeType);
-                }
-              }
-            }
-          } catch (_) {}
-        }
+      if (!okRes) {
+        throw new Error(lastErrText || 'No se pudo sintetizar audio');
       }
 
-      // Guardar en caché solo textos cortos (ej. saludos/frases) para ahorro de RAM
-      if (mySessionId === speechSessionId && recordedChunks.length > 0 && text.length <= 160) {
-        if (pcmMemoryCache.size > 16) {
-          const firstKey = pcmMemoryCache.keys().next().value;
-          pcmMemoryCache.delete(firstKey);
-        }
-        pcmMemoryCache.set(cacheKey, { samples: concatFloat32Arrays(recordedChunks), sampleRate });
+      const json = await okRes.json();
+      if (mySessionId !== speechSessionId) return null;
+
+      const audioObj = extractAudioFromInteraction(json);
+      if (!audioObj) {
+        throw new Error(`Respuesta sin audio de ${usedModel}`);
       }
+
+      const blob = audioBase64ToBlob(audioObj.data, audioObj.mimeType);
+      const ms = Math.round(performance.now() - t0);
+      setDiagnostic(`✓ ${usedModel} (${voice}) • ${(ms / 1000).toFixed(1)}s`);
+
+      if (wavMemoryCache.size > 20) {
+        const firstKey = wavMemoryCache.keys().next().value;
+        wavMemoryCache.delete(firstKey);
+      }
+      wavMemoryCache.set(cacheKey, blob);
+      return blob;
     } catch (err) {
       if (err.name !== 'AbortError') {
-        console.warn('Error Gemini TTS streaming:', err.message);
+        console.error('Error Gemini TTS:', err);
+        setDiagnostic(`✗ ${err.message}`, true);
+        V.showToast(`Voz TTS: ${err.message.slice(0, 85)}`, 4500);
       }
+      return null;
     } finally {
       activeAbortControllers.delete(ctrl);
     }
   }
 
-  async function runSequentialQueue(mySessionId) {
-    if (queueWorkerRunning || mySessionId !== speechSessionId) return;
-    queueWorkerRunning = true;
+  async function runSynthWorker(mySessionId) {
+    if (synthWorkerRunning || mySessionId !== speechSessionId) return;
+    synthWorkerRunning = true;
 
     try {
       while (textQueue.length > 0 && mySessionId === speechSessionId) {
         const nextText = textQueue.shift();
         if (!nextText) continue;
-        await streamSingleTtsRequest(nextText, mySessionId);
+        const blob = await synthesizeGeminiWav(nextText, mySessionId);
+        if (mySessionId !== speechSessionId) break;
+        if (blob) {
+          audioQueue.push(blob);
+          runPlayWorker(mySessionId);
+        }
       }
     } finally {
-      queueWorkerRunning = false;
+      synthWorkerRunning = false;
       if (mySessionId === speechSessionId) {
         if (textQueue.length > 0) {
-          runSequentialQueue(mySessionId);
-        } else if (activeSources.size === 0) {
+          runSynthWorker(mySessionId);
+        } else if (!playWorkerRunning && audioQueue.length === 0) {
           state.isSpeaking = false;
           notifyStatus();
         }
       }
+    }
+  }
+
+  function runPlayWorker(mySessionId) {
+    if (playWorkerRunning || mySessionId !== speechSessionId) return;
+    if (audioQueue.length === 0) {
+      if (!synthWorkerRunning && textQueue.length === 0) {
+        state.isSpeaking = false;
+        notifyStatus();
+      }
+      return;
+    }
+
+    const blob = audioQueue.shift();
+    if (!blob) {
+      runPlayWorker(mySessionId);
+      return;
+    }
+
+    playWorkerRunning = true;
+    state.isSpeaking = true;
+    speakingPulseSeed = Math.random() * 10;
+    notifyStatus();
+
+    if (currentAudioUrl) {
+      URL.revokeObjectURL(currentAudioUrl);
+      currentAudioUrl = null;
+    }
+
+    currentAudioUrl = URL.createObjectURL(blob);
+    audioEl.src = currentAudioUrl;
+    audioEl.playbackRate = state.voiceRate || 1.02;
+
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+
+    const onDone = () => {
+      audioEl.onended = null;
+      audioEl.onerror = null;
+      playWorkerRunning = false;
+      if (currentAudioUrl) {
+        URL.revokeObjectURL(currentAudioUrl);
+        currentAudioUrl = null;
+      }
+      if (mySessionId !== speechSessionId) return;
+      if (audioQueue.length > 0) {
+        runPlayWorker(mySessionId);
+      } else if (!synthWorkerRunning && textQueue.length === 0) {
+        state.isSpeaking = false;
+        notifyStatus();
+      }
+    };
+
+    audioEl.onended = onDone;
+    audioEl.onerror = onDone;
+
+    const p = audioEl.play();
+    if (p && p.catch) {
+      p.catch((err) => {
+        setDiagnostic(`✗ Audio bloqueado por navegador: ${err.message}`, true);
+        onDone();
+      });
     }
   }
 
@@ -394,39 +371,33 @@
     if (!cleaned || !state.apiKey) return;
     const mySession = speechSessionId;
     textQueue.push(cleaned);
-    runSequentialQueue(mySession);
+    runSynthWorker(mySession);
   }
 
   function speakText(text, interrupt = true) {
     if (!state.voiceEnabled || state.isSuspended || !state.apiKey) return;
     const cleaned = cleanTextForSpeech(text);
     if (!cleaned) return;
-
-    if (interrupt) {
-      stopSpeaking();
-    }
+    if (interrupt) stopSpeaking();
     enqueueSpeechText(cleaned);
   }
 
-  // Durante el streaming de texto de Gemini:
-  // Envía SOLO la primera oración completa en cuanto llega para arrancar a hablar en ~1s,
-  // y acumula el resto para enviarlo en UNA única llamada streaming continua al terminar.
-  // Resultado: arranque rápido, cero concurrencia/429 y NUNCA salta el comienzo.
+  // Envía la primera oración completa en cuanto llega para iniciar rápido,
+  // y el resto como un solo bloque secuencial al terminar el streaming.
   function feedStreamingChunk(chunk) {
     if (!state.voiceEnabled || state.isSuspended || !state.apiKey) return;
     streamBuffer += chunk;
-
     if (firstStreamChunkSent) return;
 
-    const match = streamBuffer.match(/^([\s\S]{28,}?(?<!\b\d)[.!?…])(?:\s+|\n+|$)/);
+    const match = streamBuffer.match(/^([\s\S]{24,}?(?<!\b\d)[.!?…])(?:\s+|\n+|$)/);
     if (match) {
       const firstSentence = match[1].trim();
       streamBuffer = streamBuffer.slice(match[0].length);
       firstStreamChunkSent = true;
       enqueueSpeechText(firstSentence);
-    } else if (streamBuffer.length >= 160) {
-      const cutAt = streamBuffer.lastIndexOf(' ', 140);
-      const idx = cutAt > 50 ? cutAt : 140;
+    } else if (streamBuffer.length >= 140) {
+      const cutAt = streamBuffer.lastIndexOf(' ', 125);
+      const idx = cutAt > 45 ? cutAt : 125;
       const firstPart = streamBuffer.slice(0, idx).trim();
       streamBuffer = streamBuffer.slice(idx).trimStart();
       firstStreamChunkSent = true;
@@ -447,20 +418,24 @@
     streamBuffer = '';
     firstStreamChunkSent = false;
     textQueue = [];
+    audioQueue = [];
+    playWorkerRunning = false;
 
     activeAbortControllers.forEach((c) => {
       try { c.abort(); } catch (_) {}
     });
     activeAbortControllers.clear();
 
-    activeSources.forEach((src) => {
-      try {
-        src.onended = null;
-        src.stop();
-      } catch (_) {}
-    });
-    activeSources.clear();
-    nextPlayTime = 0;
+    try {
+      audioEl.pause();
+      audioEl.currentTime = 0;
+      audioEl.onended = null;
+      audioEl.onerror = null;
+    } catch (_) {}
+    if (currentAudioUrl) {
+      URL.revokeObjectURL(currentAudioUrl);
+      currentAudioUrl = null;
+    }
 
     state.isSpeaking = false;
     notifyStatus();
@@ -469,7 +444,7 @@
   function getLiveVoiceEnergy(tSec) {
     if (!state.isSpeaking || state.isSuspended) return 0;
 
-    if (analyser && analyserData && activeSources.size > 0) {
+    if (playWorkerRunning && analyser && analyserData && !audioEl.paused) {
       analyser.getByteTimeDomainData(analyserData);
       let sum = 0;
       for (let i = 0; i < analyserData.length; i++) {
@@ -477,7 +452,7 @@
         sum += v * v;
       }
       const rms = Math.sqrt(sum / analyserData.length);
-      return Math.min(1, rms * 3.8);
+      if (rms > 0.005) return Math.min(1, rms * 3.8);
     }
 
     const t = tSec + speakingPulseSeed;
@@ -565,19 +540,6 @@
     notifyStatus();
   }
 
-  // Limpiar caché antigua de Piper si quedó en OPFS
-  (async function cleanupOldPiperCache() {
-    try {
-      localStorage.removeItem('viernes_mobile_tts_engine');
-      localStorage.removeItem('viernes_mobile_piper_voice');
-      localStorage.removeItem('viernes_mobile_voice_name');
-      if (navigator.storage && navigator.storage.getDirectory) {
-        const root = await navigator.storage.getDirectory();
-        await root.removeEntry('piper', { recursive: true }).catch(() => {});
-      }
-    } catch (_) {}
-  })();
-
   window.Viernes.voice = {
     unlockAudio,
     speakText,
@@ -587,6 +549,7 @@
     getLiveVoiceEnergy,
     startListening,
     stopListening,
+    get lastDiagnostic() { return lastDiagnostic; },
     setStatusListener(fn) { onStatusChangeCallback = fn; }
   };
 })();
