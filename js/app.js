@@ -361,6 +361,18 @@
     updateStatusUI();
 
     try {
+      let pendingRenderText = '';
+      let renderScheduled = false;
+      const flushStreamRender = () => {
+        renderScheduled = false;
+        if (!pendingRenderText) return;
+        aiMsg.body.innerHTML = V.renderMarkdown(pendingRenderText);
+        if (state.stageMode === 'immersive' && el.immersiveCaption) {
+          el.immersiveCaption.textContent = pendingRenderText.slice(-140);
+        }
+        scrollToBottom();
+      };
+
       const fullText = await V.gemini.streamChat(finalUserText, {
         activeDoc,
         onRealtimeBadge: (html) => {
@@ -373,12 +385,12 @@
           updateStatusUI();
         },
         onChunk: (chunk, accumulated) => {
-          aiMsg.body.innerHTML = V.renderMarkdown(accumulated);
-          if (state.stageMode === 'immersive' && el.immersiveCaption) {
-            el.immersiveCaption.textContent = accumulated.slice(-140);
+          pendingRenderText = accumulated;
+          if (!renderScheduled) {
+            renderScheduled = true;
+            requestAnimationFrame(flushStreamRender);
           }
           V.voice.feedStreamingChunk(chunk);
-          scrollToBottom();
         }
       });
 

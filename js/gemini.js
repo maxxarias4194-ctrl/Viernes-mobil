@@ -1,6 +1,9 @@
 /* ============================================================
-   VIERNES MOBIL — Motor Google Gemini (Streaming + Visión)
-   Directivas de personalidad formal para Maxx (sin "Señor Maxx")
+   VIERNES MOBIL — Motor Google Gemini Ultra-Rápido
+   - thinkingConfig minimal/low para primer token instantáneo
+   - Streaming SSE seguro (lee todos los parts y filtra thoughts)
+   - Fallback sin sobrescribir permanentemente el modelo rápido
+   - Contexto compacto para baja latencia en celular
    ============================================================ */
 (function () {
   'use strict';
@@ -11,37 +14,37 @@
   function buildSystemInstruction(convSummary = '') {
     const p = state.profile || V.DEFAULT_PROFILE;
     let factsList = '';
-    if (p.fact1) factsList += `\n  - Dato 1: ${p.fact1}`;
-    if (p.fact2) factsList += `\n  - Dato 2: ${p.fact2}`;
-    if (p.fact3) factsList += `\n  - Dato 3: ${p.fact3}`;
+    if (p.fact1) factsList += `\n- ${p.fact1}`;
+    if (p.fact2) factsList += `\n- ${p.fact2}`;
+    if (p.fact3) factsList += `\n- ${p.fact3}`;
 
-    const profileBlock = `
-INFORMACIÓN VIVA Y CONFIDENCIAL SOBRE TU INTERLOCUTOR:
-- Nombre: ${p.name ? p.name.trim() : 'Maxx'}.
-- Ubicación habitual: Plottier, Provincia de Neuquén, Argentina.
-- DIRECTIVAS DE TRATAMIENTO OBLIGATORIAS:
-  * PROHIBICIÓN ABSOLUTA: Jamás digas o escribas "señor Maxx" ni "Señor Maxx" juntos bajo ningún concepto.
-  * ALTERNANCIA: Cuando te refieras a él o le formules una pregunta, alterna entre llamarlo únicamente "señor" o únicamente "Maxx".
-  * FRECUENCIA MODERADA: No repitas el vocativo en todos los mensajes. Úsalo con elegancia y moderación (~1 de cada 3 respuestas o al preguntar).
-- Profesión / Actividad: ${p.profession || 'No especificada'}
-- Datos permanentes:${factsList || ' Sin datos adicionales.'}`;
+    const summaryBlock = convSummary ? `\nResumen previo:\n${convSummary}` : '';
 
-    const summaryBlock = convSummary
-      ? `\n\nMEMORIA RESUMIDA DE ESTA CONVERSACIÓN:\n${convSummary}`
-      : '';
+    return `Eres Viernes, asistente personal de ${p.name ? p.name.trim() : 'Maxx'} (Plottier, Neuquén, Argentina).
+Reglas obligatorias:
+1. PROHIBIDO decir o escribir "Señor Maxx" o "señor Maxx". Alterna con moderación (~1 de cada 3 respuestas o al preguntar) entre llamarlo solo "señor" o solo "Maxx".
+2. Personalidad: mayordomo formal, elegante, respetuoso, cálido y muy conciso.
+3. Respuestas ágiles y directas para celular, sin saludos de relleno ("¡Hola!", "¡Claro que sí!", "Como IA...").
+4. Actividad del usuario: ${p.profession || 'No especificada'}.${factsList}${summaryBlock}`;
+  }
 
-    return `Eres Viernes, la inteligencia artificial asistente personal y exclusiva de Maxx en su teléfono celular Android.
-Reglas cardinales:
-1. REGLA ESTRICTA DE TRATAMIENTO: Prohibido terminantemente decir "Señor Maxx". Alterna entre llamarlo únicamente "señor" o únicamente "Maxx" con moderación.
-2. PERSONALIDAD: Mayordomo formal, elegante, respetuoso, lúcido y leal.
-3. FORMATO MÓVIL CONCISO: Valoras el tiempo de tu interlocutor y respondes para lectura ágil en pantalla de celular. Sé directo, claro, estructurado y sin rodeos.
-4. SIN FRASES VACÍAS: Prohibido decir "¡Hola!", "Con gusto te ayudo", "Como modelo de inteligencia artificial...", "¡Claro que sí!". Ve directo a la solución con elegancia.
-5. Tu español es culto, impecable y fluido.${profileBlock}${summaryBlock}`;
+  function getThinkingConfigForModel(modelName) {
+    const m = String(modelName || '').toLowerCase();
+    if (m.includes('3.5-flash-lite') || m.includes('3.1-flash-lite') || m.includes('3.6-flash')) {
+      return { thinkingLevel: 'minimal' };
+    }
+    if (m.includes('3.8-flash') || m.includes('4-hydrogen') || m.includes('4-')) {
+      return { thinkingLevel: 'low' };
+    }
+    if (m.includes('2.5-flash')) {
+      return { thinkingBudget: 0 };
+    }
+    return null;
   }
 
   async function maybeSummarizeOldContext(activeConv) {
     if (!state.apiKey || !activeConv || activeConv.messages.length <= 8) return;
-    const cutoff = activeConv.messages.length - 6;
+    const cutoff = activeConv.messages.length - 4;
     if (cutoff <= 2) return;
 
     const older = activeConv.messages.slice(0, cutoff);
@@ -56,16 +59,21 @@ Reglas cardinales:
           contents: [{
             role: 'user',
             parts: [{
-              text: `Sintetiza en 2 o 3 viñetas ejecutivas los puntos clave, datos y decisiones de esta conversación previa:\n${transcript}\nResponde únicamente con las viñetas.`
+              text: `Resume en 2 o 3 viñetas muy breves los datos y decisiones clave de esta conversación:\n${transcript}`
             }]
           }],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 220 }
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 180,
+            thinkingConfig: { thinkingLevel: 'minimal' }
+          }
         })
       });
       if (resp.ok) {
         const data = await resp.json();
-        const summary = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (summary) {
+        const parts = data.candidates?.[0]?.content?.parts || [];
+        const summary = parts.filter((p) => !p.thought && p.text).map((p) => p.text).join('');
+        if (summary.trim()) {
           activeConv.summary = summary.trim();
           V.saveConversations();
         }
@@ -79,7 +87,7 @@ Reglas cardinales:
     const convSummary = activeConv ? (activeConv.summary || '') : '';
     const userName = state.profile.name || 'Maxx';
 
-    // Detección de intenciones en tiempo real (Clima / YouTube)
+    // Detección rápida de Clima / YouTube
     const intent = V.realtime.detectIntent(userText);
     let realtimeContextBlock = '';
 
@@ -97,20 +105,16 @@ Reglas cardinales:
             `);
           }
           const forecastLines = (wData.pronostico_extendido || [])
-            .map((d) => `  * ${d.fecha}: ${d.condicion}, Mín ${d.min} / Máx ${d.max}, Lluvia ${d.lluvia_prob}`)
+            .map((d) => `  * ${d.fecha}: ${d.condicion}, ${d.min}/${d.max}, lluvia ${d.lluvia_prob}`)
             .join('\n');
 
-          realtimeContextBlock = `\n[DATOS METEOROLÓGICOS EN TIEMPO REAL - OPEN-METEO]
-- Ubicación: ${wData.ubicacion}
-- Temperatura Actual: ${wData.tempExacta} (Sensación: ${wData.sensacion_termica})
-- Condición: ${wData.condicion}
-- Humedad: ${wData.humedad} | Viento: ${wData.viento} | Precipitación: ${wData.precipitacion}
-- Hoy: Mín ${wData.hoy_min} / Máx ${wData.hoy_max}
-- Próximos días:\n${forecastLines}
-[DIRECTIVA]: Informa a ${userName} con precisión y elegancia. Si hay viento fuerte en Plottier/Neuquén, adviértelo brevemente.\n[FIN DE DATOS]\n\n`;
+          realtimeContextBlock = `[CLIMA EN VIVO - ${wData.ubicacion}]
+Actual: ${wData.tempExacta} (ST ${wData.sensacion_termica}), ${wData.condicion}, Humedad ${wData.humedad}, Viento ${wData.viento}, Hoy ${wData.hoy_min}/${wData.hoy_max}.
+Pronóstico:\n${forecastLines}
+Informa con brevedad y elegancia a ${userName}.\n\n`;
         }
       } catch (err) {
-        realtimeContextBlock = `\n[AVISO CLIMA]: No se pudo consultar la ubicación solicitada (${err.message}). Informa brevemente con cortesía.\n\n`;
+        realtimeContextBlock = `[AVISO CLIMA]: No se pudo obtener el clima (${err.message}).\n\n`;
       }
     } else if (intent && intent.type === 'youtube') {
       if (onRealtimeBadge) {
@@ -123,23 +127,19 @@ Reglas cardinales:
           </div>
         `);
       }
-      try {
-        window.open(intent.url, '_blank', 'noopener,noreferrer');
-      } catch (_) {}
-
-      realtimeContextBlock = `\n[ACCIÓN MÓVIL YOUTUBE]: Se preparó el enlace directo de YouTube para "${intent.query || 'inicio'}". Confirma en 1 oración elegante que ya está listo (y que puede tocar el botón «Abrir en YouTube» si Android no lo abrió automáticamente).\n\n`;
+      try { window.open(intent.url, '_blank', 'noopener,noreferrer'); } catch (_) {}
+      realtimeContextBlock = `[YOUTUBE MÓVIL]: Enlace preparado para "${intent.query || 'inicio'}". Confirma en 1 oración elegante.\n\n`;
     }
 
-    // Historial previo (últimos 6 turnos para ahorrar datos y latencia móvil)
+    // Historial compacto (últimos 4 turnos) para menor latencia
     const priorMessages = activeConv ? activeConv.messages.slice(0, -1) : [];
-    const historyToSend = priorMessages.length > 8 ? priorMessages.slice(-6) : priorMessages;
+    const historyToSend = priorMessages.length > 4 ? priorMessages.slice(-4) : priorMessages;
 
     const contentsPayload = historyToSend.map((item) => ({
       role: item.role === 'user' ? 'user' : 'model',
       parts: [{ text: item.content }]
     }));
 
-    // Turno actual + adjunto multimodal
     const currentParts = [];
     if (activeDoc) {
       if (activeDoc.category === 'pdf' || activeDoc.category === 'image') {
@@ -151,43 +151,56 @@ Reglas cardinales:
         });
       } else if (activeDoc.category === 'text') {
         currentParts.push({
-          text: `[DOCUMENTO ADJUNTO: «${activeDoc.name}»]\n\`\`\`\n${activeDoc.textContent}\n\`\`\`\n[FIN DOCUMENTO]\n\n`
+          text: `[DOCUMENTO: «${activeDoc.name}»]\n\`\`\`\n${activeDoc.textContent}\n\`\`\`\n\n`
         });
       }
     }
     currentParts.push({ text: (realtimeContextBlock || '') + userText });
-
     contentsPayload.push({ role: 'user', parts: currentParts });
 
-    let currentModel = state.model || 'gemini-3.5-flash-lite';
+    const preferredModel = state.model || 'gemini-3.5-flash-lite';
+    let currentModel = preferredModel;
 
-    const makeRequest = async (modelToCall) => {
+    const makeRequest = async (modelToCall, includeThinkingCfg = true) => {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelToCall}:streamGenerateContent?alt=sse&key=${state.apiKey}`;
+      const genConfig = {
+        temperature: 0.6,
+        maxOutputTokens: 1024
+      };
+      if (includeThinkingCfg) {
+        const tc = getThinkingConfigForModel(modelToCall);
+        if (tc) genConfig.thinkingConfig = tc;
+      }
+
       return await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: contentsPayload,
           systemInstruction: { parts: [{ text: buildSystemInstruction(convSummary) }] },
-          generationConfig: { temperature: 0.6, maxOutputTokens: 1600 }
+          generationConfig: genConfig
         }),
         signal: state.abortController.signal
       });
     };
 
-    let response = await makeRequest(currentModel);
+    let response = await makeRequest(currentModel, true);
 
-    // Fallback inteligente si el modelo da 404 / 429 / 503
+    // Si algún modelo rechazara thinkingConfig con 400, reintentar sin thinkingConfig
+    if (!response.ok && response.status === 400) {
+      response = await makeRequest(currentModel, false);
+    }
+
+    // Fallback SOLO para este turno (sin sobrescribir el modelo preferido en localStorage)
     if (!response.ok && (response.status === 404 || response.status === 429 || response.status === 503)) {
-      const fallbacks = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-2.5-flash']
+      const fastFallbacks = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-3.8-flash']
         .filter((m) => m !== currentModel);
-      for (const fb of fallbacks) {
+      for (const fb of fastFallbacks) {
         try {
-          const fbRes = await makeRequest(fb);
+          let fbRes = await makeRequest(fb, true);
+          if (!fbRes.ok && fbRes.status === 400) fbRes = await makeRequest(fb, false);
           if (fbRes.ok) {
             currentModel = fb;
-            state.model = fb;
-            localStorage.setItem('viernes_gemini_model', fb);
             response = fbRes;
             break;
           }
@@ -220,13 +233,20 @@ Reglas cardinales:
 
       for (const line of lines) {
         const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith('data: ')) continue;
-        const jsonStr = trimmed.slice(6);
-        if (jsonStr === '[DONE]') continue;
+        if (!trimmed || !trimmed.startsWith('data:')) continue;
+        const jsonStr = trimmed.slice(5).trim();
+        if (!jsonStr || jsonStr === '[DONE]') continue;
 
         try {
           const parsed = JSON.parse(jsonStr);
-          const chunk = parsed.candidates?.[0]?.content?.parts?.[0]?.text;
+          const parts = parsed.candidates?.[0]?.content?.parts || [];
+          let chunk = '';
+          for (const part of parts) {
+            // Filtrar pensamientos ocultos y recoger TODO el texto visible
+            if (part && !part.thought && typeof part.text === 'string') {
+              chunk += part.text;
+            }
+          }
           if (chunk) {
             if (!firstTokenFired) {
               firstTokenFired = true;

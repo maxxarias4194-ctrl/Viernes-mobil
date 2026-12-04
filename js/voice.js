@@ -308,11 +308,23 @@
 
           try {
             const ev = JSON.parse(payload);
-            // Formato oficial Interactions API streaming: event_type === 'step.delta'
-            if (ev?.delta?.type === 'audio' && ev.delta.data) {
+            // 1. Primer paquete de audio puede llegar dentro de step.start (step.content[])
+            if (ev?.event_type === 'step.start' && Array.isArray(ev?.step?.content)) {
+              for (const item of ev.step.content) {
+                if (item && item.type === 'audio' && item.data) {
+                  handleAudioBase64(item.data, item.mime_type || item.mimeType);
+                }
+              }
+            } else if (ev?.delta?.type === 'audio' && ev.delta.data) {
+              // 2. Paquetes sucesivos llegan en step.delta / content.delta
               handleAudioBase64(ev.delta.data, ev.delta.mime_type || ev.delta.mimeType);
-            } else if (ev?.event_type === 'content.delta' && ev?.delta?.type === 'audio' && ev.delta.data) {
-              handleAudioBase64(ev.delta.data, ev.delta.mime_type || ev.delta.mimeType);
+            } else if (ev?.event_type === 'step.stop' && recordedChunks.length === 0 && Array.isArray(ev?.step?.content)) {
+              // 3. Respaldo si solo envió el audio completo al cierre
+              for (const item of ev.step.content) {
+                if (item && item.type === 'audio' && item.data) {
+                  handleAudioBase64(item.data, item.mime_type || item.mimeType);
+                }
+              }
             }
           } catch (_) {}
         }
