@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
-  <link rel="stylesheet" href="./css/mobile.css?v=6">
+  <link rel="stylesheet" href="./css/mobile.css?v=7">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -424,9 +424,9 @@
           <p class="helper-text" id="interfaceColorNote">Verde Neón (Original)</p>
         </div>
 
-        <!-- Voz Android -->
+        <!-- Voz Gemini 3.8 Flash-Lite TTS -->
         <div class="settings-card">
-          <h3>Voz y Micrófono (Android)</h3>
+          <h3>Voz (Gemini 3.8 Flash-Lite TTS)</h3>
           <div class="toggle-row">
             <span>Responder con voz</span>
             <label class="switch">
@@ -448,19 +448,10 @@
               <span class="slider"></span>
             </label>
           </div>
-          <div class="form-section" style="margin-top:10px;">
-            <label class="form-label" for="ttsEngineSelect">Motor de voz</label>
-            <select id="ttsEngineSelect" class="field-input">
-              <option value="gemini">Gemini 3.8 Flash-Lite TTS (Recomendado — Rápida y fluida)</option>
-              <option value="piper">Voz Local Offline (Piper WASM — Sin internet)</option>
-              <option value="system">Voz del Sistema Android (Web Speech)</option>
-            </select>
-          </div>
 
-          <!-- Bloque Gemini 3.8 TTS (Rápido y calidad estudio) -->
-          <div id="geminiTtsSettingsBlock" class="piper-box">
+          <div class="piper-box" style="margin-top:8px;">
             <div class="form-section">
-              <label class="form-label" for="geminiVoiceSelect">Voz de estudio (Gemini TTS)</label>
+              <label class="form-label" for="geminiVoiceSelect">Voz de estudio</label>
               <select id="geminiVoiceSelect" class="field-input">
                 <option value="Kore">Kore — Firme y elegante (Femenina • Recomendada)</option>
                 <option value="Aoede">Aoede — Fluida y natural (Femenina)</option>
@@ -479,37 +470,6 @@
                 <option value="espana">Español de España sofisticado (estilo Ximena)</option>
               </select>
             </div>
-            <p class="helper-text">Usa tu misma llave de Google Gemini. Responde en ~1 segundo con audio WAV continuo sin cortes y sin descargar modelos.</p>
-          </div>
-
-          <!-- Bloque Piper Neuronal Offline -->
-          <div id="piperSettingsBlock" class="piper-box" style="display:none;">
-            <div class="form-section">
-              <label class="form-label" for="piperVoiceSelect">Voz Neuronal Offline (Piper)</label>
-              <select id="piperVoiceSelect" class="field-input">
-                <option value="es_ES-carlfm-x_low">Carlfm — Ultra liviana (Más rápida en celular • 16 MB)</option>
-                <option value="es_MX-claude-high">Claude — Alta calidad (Lenta en celular • 60 MB)</option>
-                <option value="es_ES-sharvard-medium">Sharvard — España Formal (73 MB)</option>
-                <option value="es_ES-mls_9972-low">MLS 9972 — España (60 MB)</option>
-                <option value="es_MX-ald-medium">Ald — Masculina México (60 MB)</option>
-              </select>
-            </div>
-            <div class="piper-status-row">
-              <span class="helper-text" id="piperStatusText">Comprobando voz local en este teléfono...</span>
-            </div>
-            <div class="storage-bar-track" id="piperProgressTrack" style="display:none;">
-              <div class="storage-bar-fill" id="piperProgressFill" style="width:0%;"></div>
-            </div>
-            <div class="piper-btn-row">
-              <button type="button" class="btn-primary" id="btnDownloadPiper" style="flex:1;">⬇️ Descargar Voz Local</button>
-              <button type="button" class="btn-secondary" id="btnDeletePiper" title="Borrar caché de voz local" style="display:none;">🗑️</button>
-            </div>
-          </div>
-
-          <!-- Bloque Voz del Sistema -->
-          <div class="form-section" id="systemVoiceBlock" style="margin-top:10px;display:none;">
-            <label class="form-label" for="voiceSelect">Voz del dispositivo</label>
-            <select id="voiceSelect" class="field-input"></select>
           </div>
 
           <div class="form-section" style="margin-top:8px;">
@@ -596,13 +556,13 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Módulos de Viernes Mobil -->
-  <script src="./js/state.js?v=6"></script>
-  <script src="./js/theme.js?v=6"></script>
-  <script src="./js/voice.js?v=6"></script>
-  <script src="./js/avatar.js?v=6"></script>
-  <script src="./js/realtime.js?v=6"></script>
-  <script src="./js/gemini.js?v=6"></script>
-  <script src="./js/boletas.js?v=6"></script>
-  <script src="./js/app.js?v=6"></script>
+  <script src="./js/state.js?v=7"></script>
+  <script src="./js/theme.js?v=7"></script>
+  <script src="./js/voice.js?v=7"></script>
+  <script src="./js/avatar.js?v=7"></script>
+  <script src="./js/realtime.js?v=7"></script>
+  <script src="./js/gemini.js?v=7"></script>
+  <script src="./js/boletas.js?v=7"></script>
+  <script src="./js/app.js?v=7"></script>
 </body>
 </html>

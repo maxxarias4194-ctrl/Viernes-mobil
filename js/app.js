@@ -31,10 +31,7 @@
       'weatherMetaGrid', 'weatherForecast', 'btnAskWeatherChat',
       'settingsSheet', 'btnCloseSettingsSheet', 'apiKeyInput', 'btnToggleKeyVis', 'modelSelect',
       'chkVoiceEnabled', 'chkAutoGreet', 'chkBatterySaver',
-      'ttsEngineSelect', 'geminiTtsSettingsBlock', 'geminiVoiceSelect', 'geminiVoiceStyleSelect',
-      'piperSettingsBlock', 'piperVoiceSelect', 'piperStatusText',
-      'piperProgressTrack', 'piperProgressFill', 'btnDownloadPiper', 'btnDeletePiper',
-      'systemVoiceBlock', 'voiceSelect', 'voiceRateRange', 'voiceRateValue',
+      'geminiVoiceSelect', 'geminiVoiceStyleSelect', 'voiceRateRange', 'voiceRateValue',
       'btnTestVoice', 'btnSaveSettings',
       'profileSheet', 'btnCloseProfileSheet', 'profileName', 'profileProfession',
       'profileFact1', 'profileFact2', 'profileFact3', 'btnSaveProfile',
@@ -551,47 +548,18 @@
     el.sideDrawer.classList.remove('active');
   }
 
-  async function refreshPiperSettingsUI() {
-    if (!el.ttsEngineSelect) return;
-    const engine = el.ttsEngineSelect.value;
-    if (el.geminiTtsSettingsBlock) el.geminiTtsSettingsBlock.style.display = engine === 'gemini' ? 'flex' : 'none';
-    el.piperSettingsBlock.style.display = engine === 'piper' ? 'flex' : 'none';
-    el.systemVoiceBlock.style.display = engine === 'system' ? 'flex' : 'none';
-    if (engine !== 'piper') return;
-
-    const selectedId = el.piperVoiceSelect.value;
-    await V.voice.refreshStoredPiperVoices();
-    const installed = V.voice.isPiperVoiceInstalled(selectedId);
-
-    if (installed) {
-      el.piperStatusText.textContent = '✓ Voz offline instalada en este teléfono.';
-      el.piperStatusText.style.color = 'var(--theme-soft)';
-      el.btnDownloadPiper.textContent = '✓ Instalada (Reinstalar)';
-      el.btnDeletePiper.style.display = 'inline-flex';
-    } else {
-      el.piperStatusText.textContent = 'No descargada aún (se guarda offline en el navegador).';
-      el.piperStatusText.style.color = 'var(--text-muted)';
-      el.btnDownloadPiper.textContent = '⬇️ Descargar Voz Local';
-      el.btnDeletePiper.style.display = 'none';
-    }
-  }
-
   function openSettingsSheet() {
     el.apiKeyInput.value = state.apiKey;
     el.modelSelect.value = state.model;
     el.chkVoiceEnabled.checked = state.voiceEnabled;
     el.chkAutoGreet.checked = state.autoGreet;
     el.chkBatterySaver.checked = state.batterySaver;
-    if (el.ttsEngineSelect) el.ttsEngineSelect.value = state.ttsEngine || 'gemini';
     if (el.geminiVoiceSelect) el.geminiVoiceSelect.value = state.geminiVoice || 'Kore';
     if (el.geminiVoiceStyleSelect) el.geminiVoiceStyleSelect.value = state.geminiVoiceStyle || 'neutro';
-    if (el.piperVoiceSelect) el.piperVoiceSelect.value = state.piperVoiceId || 'es_ES-carlfm-x_low';
     el.voiceRateRange.value = state.voiceRate;
     el.voiceRateValue.textContent = `${state.voiceRate.toFixed(2)}x`;
-    V.voice.loadVoices();
     V.theme.renderInterfaceColorPalette();
     V.avatar.renderAvatarPickerGrid();
-    refreshPiperSettingsUI();
     el.settingsSheet.classList.add('active');
   }
 
@@ -822,70 +790,15 @@
       el.voiceRateValue.textContent = `${val.toFixed(2)}x`;
     });
 
-    if (el.ttsEngineSelect) {
-      el.ttsEngineSelect.addEventListener('change', () => refreshPiperSettingsUI());
-    }
-    if (el.piperVoiceSelect) {
-      el.piperVoiceSelect.addEventListener('change', () => refreshPiperSettingsUI());
-    }
-
-    if (el.btnDownloadPiper) {
-      el.btnDownloadPiper.addEventListener('click', async () => {
-        V.voice.unlockAudio();
-        const vid = el.piperVoiceSelect.value;
-        el.btnDownloadPiper.disabled = true;
-        el.btnDownloadPiper.textContent = 'Descargando 0%...';
-        el.piperProgressTrack.style.display = 'block';
-        el.piperProgressFill.style.width = '2%';
-        el.piperStatusText.textContent = 'Descargando modelo neuronal Piper en este teléfono...';
-        el.piperStatusText.style.color = 'var(--text-main)';
-
-        try {
-          await V.voice.downloadPiperVoice(vid, (pct) => {
-            el.piperProgressFill.style.width = `${Math.max(2, pct)}%`;
-            el.btnDownloadPiper.textContent = pct < 100 ? `Descargando ${pct}%...` : 'Cargando motor ONNX...';
-          });
-          state.ttsEngine = 'piper';
-          state.piperVoiceId = vid;
-          localStorage.setItem('viernes_mobile_tts_engine', 'piper');
-          localStorage.setItem('viernes_mobile_piper_voice', vid);
-          el.piperProgressTrack.style.display = 'none';
-          await refreshPiperSettingsUI();
-          V.showToast('¡Voz local Piper instalada y lista!');
-          V.voice.speakText('Voz local neuronal activada y lista para asistirle, señor.');
-        } catch (err) {
-          el.piperProgressTrack.style.display = 'none';
-          el.piperStatusText.textContent = `Error: ${err.message}`;
-          el.piperStatusText.style.color = '#fda4af';
-          V.showToast('No se pudo descargar la voz local');
-        } finally {
-          el.btnDownloadPiper.disabled = false;
-        }
-      });
-    }
-
-    if (el.btnDeletePiper) {
-      el.btnDeletePiper.addEventListener('click', async () => {
-        const vid = el.piperVoiceSelect.value;
-        if (!confirm('¿Borrar esta voz local del almacenamiento del teléfono?')) return;
-        try {
-          await V.voice.removePiperVoice(vid);
-          await refreshPiperSettingsUI();
-          V.showToast('Voz local eliminada');
-        } catch (err) {
-          V.showToast('Error al eliminar voz');
-        }
-      });
-    }
-
     el.btnTestVoice.addEventListener('click', () => {
       V.voice.unlockAudio();
       state.apiKey = el.apiKeyInput.value.trim() || state.apiKey;
-      state.ttsEngine = el.ttsEngineSelect ? el.ttsEngineSelect.value : state.ttsEngine;
+      if (!state.apiKey) {
+        V.showToast('Ingrese primero su llave de Google Gemini');
+        return;
+      }
       state.geminiVoice = el.geminiVoiceSelect ? el.geminiVoiceSelect.value : state.geminiVoice;
       state.geminiVoiceStyle = el.geminiVoiceStyleSelect ? el.geminiVoiceStyleSelect.value : state.geminiVoiceStyle;
-      state.piperVoiceId = el.piperVoiceSelect ? el.piperVoiceSelect.value : state.piperVoiceId;
-      state.voiceName = el.voiceSelect.value;
       state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.02;
       const prev = state.voiceEnabled;
       state.voiceEnabled = true;
@@ -898,11 +811,8 @@
       state.voiceEnabled = el.chkVoiceEnabled.checked;
       state.autoGreet = el.chkAutoGreet.checked;
       state.batterySaver = el.chkBatterySaver.checked;
-      state.ttsEngine = el.ttsEngineSelect ? el.ttsEngineSelect.value : 'gemini';
       state.geminiVoice = el.geminiVoiceSelect ? el.geminiVoiceSelect.value : 'Kore';
       state.geminiVoiceStyle = el.geminiVoiceStyleSelect ? el.geminiVoiceStyleSelect.value : 'neutro';
-      state.piperVoiceId = el.piperVoiceSelect ? el.piperVoiceSelect.value : 'es_ES-carlfm-x_low';
-      state.voiceName = el.voiceSelect.value;
       state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.02;
 
       localStorage.setItem('viernes_gemini_key', state.apiKey);
@@ -910,11 +820,8 @@
       localStorage.setItem('viernes_voice_enabled', String(state.voiceEnabled));
       localStorage.setItem('viernes_mobile_auto_greet', String(state.autoGreet));
       localStorage.setItem('viernes_mobile_battery_saver', String(state.batterySaver));
-      localStorage.setItem('viernes_mobile_tts_engine', state.ttsEngine);
       localStorage.setItem('viernes_mobile_gemini_voice', state.geminiVoice);
       localStorage.setItem('viernes_mobile_gemini_style', state.geminiVoiceStyle);
-      localStorage.setItem('viernes_mobile_piper_voice', state.piperVoiceId);
-      localStorage.setItem('viernes_mobile_voice_name', state.voiceName);
       localStorage.setItem('viernes_mobile_voice_rate', String(state.voiceRate));
 
       el.settingsSheet.classList.remove('active');
