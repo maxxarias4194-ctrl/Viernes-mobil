@@ -1,0 +1,48 @@
+{
+  "name": "Viernes Mobil",
+  "short_name": "Viernes",
+  "description": "Asistente personal de Maxx para Android: voz, rostros holográficos, boletas y clima.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#050609",
+  "theme_color": "#050609",
+  "lang": "es-AR",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Boletas en Limpio",
+      "short_name": "Boletas",
+      "description": "Pasar boletas de mantenimiento de parque con cámara",
+      "url": "./index.html?view=boletas",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Clima en Tiempo Real",
+      "short_name": "Clima",
+      "description": "Ver clima de Plottier o ubicación GPS",
+      "url": "./index.html?view=weather",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

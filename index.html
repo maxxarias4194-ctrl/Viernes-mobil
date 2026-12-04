@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#050609" id="metaThemeColor">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Viernes">
+  <meta name="description" content="Viernes Mobil — Asistente personal de Maxx para Android">
+  <title>Viernes Mobil</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./css/mobile.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Barra superior compacta -->
+    <header class="top-bar">
+      <button type="button" class="icon-btn" id="btnOpenDrawer" aria-label="Menú y sesiones">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+          <line x1="3" y1="6" x2="21" y2="6"></line>
+          <line x1="3" y1="12" x2="16" y2="12"></line>
+          <line x1="3" y1="18" x2="21" y2="18"></line>
+        </svg>
+      </button>
+
+      <div class="brand-center">
+        <div class="brand-row">
+          <span class="status-dot" id="statusDot"></span>
+          <span class="brand-name">VIERNES</span>
+          <button type="button" class="weather-chip" id="btnWeatherChip" title="Clima en tiempo real">
+            <span id="weatherChipText">Plottier • --°</span>
+          </button>
+        </div>
+        <span class="status-sub" id="statusSub">En espera</span>
+      </div>
+
+      <div class="top-actions">
+        <button type="button" class="icon-btn accent-soft" id="btnOpenBoletas" aria-label="Boletas en limpio" title="Boletas">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1-2-1Z"></path>
+            <path d="M8 7h8"></path>
+            <path d="M8 11h8"></path>
+            <path d="M8 15h5"></path>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" id="btnOpenSettings" aria-label="Ajustes" title="Ajustes">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Escenario holográfico colapsable / expandible -->
+    <section class="avatar-stage" id="avatarStage" data-mode="normal">
+      <div class="stage-canvas-wrap" id="stageCanvasWrap">
+        <canvas id="coreCanvas"></canvas>
+        <div class="sleep-overlay" id="sleepOverlay" aria-hidden="true">
+          <div class="sleep-moon">☾</div>
+          <span class="sleep-label">En suspensión • Toque para despertar</span>
+        </div>
+      </div>
+
+      <!-- Controles compactos del avatar -->
+      <div class="stage-controls" id="stageControls">
+        <button type="button" class="stage-pill" id="btnCycleAvatar" title="Cambiar rostro o núcleo">
+          <span class="pill-dot"></span>
+          <span id="activeAvatarLabel">Holograma Esmeralda</span>
+        </button>
+        <div class="stage-mini-actions">
+          <button type="button" class="stage-mini-btn" id="btnToggleCompact" title="Minimizar/Expandir rostro" aria-label="Minimizar rostro">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <polyline points="18 15 12 9 6 15"></polyline>
+            </svg>
+          </button>
+          <button type="button" class="stage-mini-btn" id="btnToggleImmersive" title="Modo voz pantalla completa" aria-label="Modo voz inmersivo">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <polyline points="9 21 3 21 3 15"></polyline>
+              <line x1="21" y1="3" x2="14" y2="10"></line>
+              <line x1="3" y1="21" x2="10" y2="14"></line>
+            </svg>
+          </button>
+          <button type="button" class="stage-mini-btn" id="btnToggleSuspend" title="Suspender / Activar" aria-label="Suspender Viernes">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Pie inmersivo (visible solo en modo voz pantalla completa) -->
+      <div class="immersive-footer" id="immersiveFooter">
+        <p class="immersive-caption" id="immersiveCaption">Toque el micrófono para hablar, señor.</p>
+        <div class="immersive-controls">
+          <button type="button" class="immersive-side-btn" id="btnImmersiveVoice" aria-label="Silenciar voz">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+          </button>
+          <button type="button" class="immersive-mic-btn" id="btnImmersiveMic" aria-label="Hablar con Viernes">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" y1="19" x2="12" y2="23"></line>
+              <line x1="8" y1="23" x2="16" y2="23"></line>
+            </svg>
+          </button>
+          <button type="button" class="immersive-side-btn" id="btnExitImmersive" aria-label="Volver al chat">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Aviso de almacenamiento (>80%) o falta de API Key -->
+    <div class="banner-alert" id="apiKeyBanner" style="display:none;">
+      <span>Configure su llave de Google Gemini para comenzar.</span>
+      <button type="button" class="banner-btn" id="btnBannerConfig">Configurar</button>
+    </div>
+
+    <!-- Área de conversación -->
+    <main class="chat-area" id="chatArea">
+      <div class="chat-feed" id="chatFeed" aria-live="polite"></div>
+
+      <button type="button" class="scroll-bottom-btn" id="btnScrollBottom" aria-label="Bajar al último mensaje">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </button>
+    </main>
+
+    <!-- Barra de accesos rápidos táctiles -->
+    <div class="quick-chips" id="quickChips">
+      <button type="button" class="quick-chip" data-action="boletas">🧾 Boleta</button>
+      <button type="button" class="quick-chip" data-action="weather">🌤️ Clima Plottier</button>
+      <button type="button" class="quick-chip" data-action="weather-gps">📍 Mi GPS</button>
+      <button type="button" class="quick-chip" data-action="youtube">▶️ YouTube</button>
+      <button type="button" class="quick-chip" data-action="profile">👤 Ficha</button>
+    </div>
+
+    <!-- Dock inferior para uso con una mano -->
+    <footer class="composer-dock" id="composerDock">
+      <!-- Vista previa de archivo / foto adjunta -->
+      <div class="attachment-bar" id="attachmentBar" style="display:none;">
+        <span class="attachment-icon" id="attachmentIcon">📎</span>
+        <div class="attachment-info">
+          <div class="attachment-name" id="attachmentName">archivo.jpg</div>
+          <div class="attachment-size" id="attachmentSize">0 KB</div>
+        </div>
+        <button type="button" class="attachment-remove" id="btnRemoveAttachment" aria-label="Quitar adjunto">✕</button>
+      </div>
+
+      <!-- Menú rápido de adjuntos (cámara o archivo) -->
+      <div class="attach-popover" id="attachPopover" style="display:none;">
+        <button type="button" class="attach-option" id="btnAttachCamera">
+          <span>📸</span>
+          <span>Cámara</span>
+        </button>
+        <button type="button" class="attach-option" id="btnAttachFile">
+          <span>📎</span>
+          <span>Foto / PDF / Texto</span>
+        </button>
+      </div>
+
+      <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none;">
+      <input type="file" id="fileInput" accept="image/*,.pdf,.txt,.md,.csv,.json,.xml,.html,.css,.js,.py" style="display:none;">
+
+      <div class="composer-row">
+        <button type="button" class="dock-btn" id="btnAttachMenu" aria-label="Adjuntar foto o documento" title="Adjuntar">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
+
+        <textarea id="userInput" class="composer-input" rows="1" placeholder="Escriba o hable con Viernes..." autocomplete="off"></textarea>
+
+        <button type="button" class="dock-btn" id="btnVoiceToggle" aria-label="Activar o silenciar voz" title="Voz">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="voiceToggleSvg">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          </svg>
+        </button>
+
+        <button type="button" class="dock-btn mic-btn" id="btnMic" aria-label="Hablar por micrófono" title="Micrófono">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+            <line x1="12" y1="19" x2="12" y2="23"></line>
+          </svg>
+        </button>
+
+        <button type="button" class="dock-btn send-btn" id="btnSend" aria-label="Enviar mensaje" title="Enviar">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" id="sendBtnSvg">
+            <line x1="22" y1="2" x2="11" y2="13"></line>
+            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+          </svg>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- =========================================================
+       DRAWER LATERAL: SESIONES Y ACCESOS
+       ========================================================= -->
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <aside class="side-drawer" id="sideDrawer" aria-label="Sesiones y herramientas">
+    <div class="drawer-header">
+      <div>
+        <h2>Sesiones</h2>
+        <span class="drawer-model" id="drawerModelLabel">Gemini 3.5 Flash-Lite</span>
+      </div>
+      <button type="button" class="icon-btn" id="btnCloseDrawer" aria-label="Cerrar menú">✕</button>
+    </div>
+
+    <div class="drawer-top-actions">
+      <button type="button" class="btn-primary full-width" id="btnNewChat">+ Nueva Conversación</button>
+      <input type="search" id="searchConversationsInput" class="field-input" placeholder="Buscar en conversaciones...">
+    </div>
+
+    <div class="conversations-list" id="conversationsList"></div>
+
+    <div class="drawer-footer">
+      <button type="button" class="drawer-nav-btn" id="btnDrawerBoletas">🧾 Boletas Mantenimiento</button>
+      <button type="button" class="drawer-nav-btn" id="btnDrawerWeather">🌤️ Clima en Tiempo Real</button>
+      <button type="button" class="drawer-nav-btn" id="btnDrawerProfile">👤 Ficha Personal</button>
+      <button type="button" class="drawer-nav-btn" id="btnDrawerMemory">💾 Respaldo y Memoria</button>
+      <button type="button" class="drawer-nav-btn install-btn" id="btnInstallPwa" style="display:none;">📲 Instalar App en Android</button>
+    </div>
+  </aside>
+
+  <!-- =========================================================
+       SHEET FULL-SCREEN: BOLETAS EN LIMPIO (MANTENIMIENTO DE PARQUE)
+       ========================================================= -->
+  <div class="sheet-overlay" id="boletaSheet">
+    <div class="sheet-panel sheet-full">
+      <div class="sheet-header">
+        <div>
+          <h2>🧾 Boletas en Limpio</h2>
+          <p class="sheet-sub">Mantenimiento de parque</p>
+        </div>
+        <button type="button" class="icon-btn" id="btnCloseBoletaSheet" aria-label="Cerrar Boletas">✕</button>
+      </div>
+
+      <div class="sheet-body boleta-body">
+        <!-- Captura directa con cámara o galería -->
+        <div class="boleta-capture-grid">
+          <button type="button" class="capture-card primary-capture" id="btnBoletaCamera">
+            <span class="capture-icon">📸</span>
+            <span class="capture-title">Sacar Foto</span>
+            <span class="capture-sub">Cámara del celular</span>
+          </button>
+          <button type="button" class="capture-card" id="btnBoletaGallery">
+            <span class="capture-icon">🖼️</span>
+            <span class="capture-title">Elegir Foto</span>
+            <span class="capture-sub">Desde galería</span>
+          </button>
+          <input type="file" id="boletaCameraInput" accept="image/*" capture="environment" style="display:none;">
+          <input type="file" id="boletaGalleryInput" accept="image/*" style="display:none;">
+        </div>
+
+        <div class="boleta-status-pill" id="boletaStatusPill" style="display:none;"></div>
+
+        <!-- Tabs cuando la foto contiene más de 1 cliente -->
+        <div class="boleta-client-tabs" id="boletaClientTabs"></div>
+
+        <!-- Vista previa en vivo del rótulo -->
+        <div class="boleta-preview-card">
+          <div class="boleta-preview-header">
+            <span>Vista previa HD</span>
+            <span class="boleta-live-total" id="boletaLiveTotalLabel">TOTAL:</span>
+          </div>
+          <div class="boleta-canvas-wrap">
+            <canvas id="boletaPreviewCanvas"></canvas>
+          </div>
+        </div>
+
+        <!-- Paleta de 7 colores + color libre -->
+        <div class="form-section">
+          <label class="form-label">Color de la boleta</label>
+          <div class="color-swatch-bar" id="boletaColorBar"></div>
+        </div>
+
+        <!-- Datos de la boleta -->
+        <div class="form-section">
+          <label class="form-label" for="boletaClientName">Nombre del cliente</label>
+          <input type="text" id="boletaClientName" class="field-input" placeholder="Ej: German">
+        </div>
+
+        <div class="form-section">
+          <div class="section-row-between">
+            <label class="form-label">Fechas e Importes</label>
+            <div class="mini-tool-group">
+              <button type="button" class="mini-pill-btn" id="btnBoletaAddRow">+ Fila</button>
+              <button type="button" class="mini-pill-btn" id="btnBoletaMul10">×10</button>
+              <button type="button" class="mini-pill-btn" id="btnBoletaDiv10">÷10</button>
+              <button type="button" class="mini-pill-btn" id="btnBoletaNewClient">+ Cliente</button>
+            </div>
+          </div>
+          <div class="boleta-rows-head">
+            <span>Fecha</span>
+            <span>Importe ($)</span>
+            <span></span>
+          </div>
+          <div class="boleta-rows-list" id="boletaRowsList"></div>
+        </div>
+
+        <details class="boleta-advanced">
+          <summary>Concepto y pie de boleta (valores fijos)</summary>
+          <div class="form-section" style="margin-top:10px;">
+            <label class="form-label" for="boletaSubtitle">Concepto</label>
+            <input type="text" id="boletaSubtitle" class="field-input" value="Mantenimiento de parque">
+          </div>
+          <div class="form-section">
+            <label class="form-label" for="boletaFooter">Pie</label>
+            <input type="text" id="boletaFooter" class="field-input" value="Gracias!">
+          </div>
+        </details>
+      </div>
+
+      <!-- Barra fija inferior para compartir directo a WhatsApp o guardar PNG -->
+      <div class="sheet-footer boleta-actions-bar">
+        <button type="button" class="btn-whatsapp" id="btnBoletaShare">
+          <span>Compartir (WhatsApp)</span>
+        </button>
+        <button type="button" class="btn-secondary" id="btnBoletaDownload">PNG</button>
+        <button type="button" class="btn-secondary" id="btnBoletaCopy">Copiar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       BOTTOM SHEET: CLIMA EN TIEMPO REAL + GPS
+       ========================================================= -->
+  <div class="sheet-overlay" id="weatherSheet">
+    <div class="sheet-panel">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <div>
+          <h2>🌤️ Clima en Tiempo Real</h2>
+          <p class="sheet-sub" id="weatherSheetLocation">Plottier, Neuquén</p>
+        </div>
+        <button type="button" class="icon-btn" id="btnCloseWeatherSheet" aria-label="Cerrar clima">✕</button>
+      </div>
+
+      <div class="sheet-body">
+        <div class="weather-loc-pills">
+          <button type="button" class="loc-pill active" data-loc="plottier">Plottier</button>
+          <button type="button" class="loc-pill" data-loc="neuquen">Neuquén</button>
+          <button type="button" class="loc-pill" data-loc="gps">📍 Mi GPS</button>
+          <button type="button" class="loc-pill" data-loc="argentina">Buenos Aires</button>
+        </div>
+
+        <div class="weather-hero" id="weatherHero">
+          <div class="weather-temp" id="weatherTemp">--°C</div>
+          <div class="weather-cond" id="weatherCond">Consultando Open-Meteo...</div>
+          <div class="weather-meta-grid" id="weatherMetaGrid"></div>
+        </div>
+
+        <div class="weather-forecast" id="weatherForecast"></div>
+      </div>
+
+      <div class="sheet-footer">
+        <button type="button" class="btn-primary full-width" id="btnAskWeatherChat">Pedir informe a Viernes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       BOTTOM SHEET: AJUSTES, AVATAR, PALETA Y VOZ
+       ========================================================= -->
+  <div class="sheet-overlay" id="settingsSheet">
+    <div class="sheet-panel sheet-tall">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h2>⚙️ Ajustes de Viernes</h2>
+        <button type="button" class="icon-btn" id="btnCloseSettingsSheet" aria-label="Cerrar ajustes">✕</button>
+      </div>
+
+      <div class="sheet-body">
+        <!-- Gemini API -->
+        <div class="settings-card">
+          <h3>Motor Google Gemini</h3>
+          <div class="form-section">
+            <label class="form-label" for="apiKeyInput">Llave API de Google Gemini</label>
+            <div class="input-with-btn">
+              <input type="password" id="apiKeyInput" class="field-input" placeholder="AIzaSy..." autocomplete="off">
+              <button type="button" class="mini-pill-btn" id="btnToggleKeyVis">Ver</button>
+            </div>
+          </div>
+          <div class="form-section">
+            <label class="form-label" for="modelSelect">Modelo Neuronal</label>
+            <select id="modelSelect" class="field-input">
+              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Recomendado — Rápido)</option>
+              <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (Alternativo Ligero)</option>
+              <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Equilibrado y Potente)</option>
+              <option value="gemini-3.8-flash">Gemini 3.8 Flash (Alta Capacidad)</option>
+              <option value="gemini-2.5-flash">Gemini 2.5 Flash (Estándar)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Selector visual de Avatares -->
+        <div class="settings-card">
+          <h3>Rostro / Avatar de Viernes</h3>
+          <div class="avatar-grid" id="avatarPickerGrid"></div>
+        </div>
+
+        <!-- Paleta dinámica de colores -->
+        <div class="settings-card">
+          <h3>Color de la Interfaz</h3>
+          <div class="color-swatch-bar" id="interfaceColorBar"></div>
+          <p class="helper-text" id="interfaceColorNote">Verde Neón (Original)</p>
+        </div>
+
+        <!-- Voz Android -->
+        <div class="settings-card">
+          <h3>Voz y Micrófono (Android)</h3>
+          <div class="toggle-row">
+            <span>Responder con voz</span>
+            <label class="switch">
+              <input type="checkbox" id="chkVoiceEnabled" checked>
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="toggle-row">
+            <span>Saludo automático al abrir</span>
+            <label class="switch">
+              <input type="checkbox" id="chkAutoGreet" checked>
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="toggle-row">
+            <span>Modo ahorro de batería (24 FPS en reposo)</span>
+            <label class="switch">
+              <input type="checkbox" id="chkBatterySaver" checked>
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="form-section" style="margin-top:10px;">
+            <label class="form-label" for="voiceSelect">Voz del dispositivo</label>
+            <select id="voiceSelect" class="field-input"></select>
+          </div>
+          <div class="form-section">
+            <label class="form-label" for="voiceRateRange">Velocidad de voz: <span id="voiceRateValue">1.05x</span></label>
+            <input type="range" id="voiceRateRange" min="0.8" max="1.35" step="0.05" value="1.05" class="range-input">
+          </div>
+          <button type="button" class="btn-secondary full-width" id="btnTestVoice">🔊 Probar voz</button>
+        </div>
+      </div>
+
+      <div class="sheet-footer">
+        <button type="button" class="btn-primary full-width" id="btnSaveSettings">Guardar Ajustes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       BOTTOM SHEET: FICHA PERSONAL
+       ========================================================= -->
+  <div class="sheet-overlay" id="profileSheet">
+    <div class="sheet-panel">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h2>👤 Ficha Personal</h2>
+        <button type="button" class="icon-btn" id="btnCloseProfileSheet" aria-label="Cerrar ficha">✕</button>
+      </div>
+
+      <div class="sheet-body">
+        <div class="form-section">
+          <label class="form-label" for="profileName">¿Cómo debo llamarle?</label>
+          <input type="text" id="profileName" class="field-input" placeholder="Maxx">
+        </div>
+        <div class="form-section">
+          <label class="form-label" for="profileProfession">Profesión / Actividad</label>
+          <input type="text" id="profileProfession" class="field-input" placeholder="Ej: Mantenimiento de parques en Plottier">
+        </div>
+        <div class="form-section">
+          <label class="form-label">Datos permanentes a recordar</label>
+          <input type="text" id="profileFact1" class="field-input" placeholder="Dato 1 (ej: Ubicado en Plottier, Neuquén)" style="margin-bottom:8px;">
+          <input type="text" id="profileFact2" class="field-input" placeholder="Dato 2" style="margin-bottom:8px;">
+          <input type="text" id="profileFact3" class="field-input" placeholder="Dato 3">
+        </div>
+      </div>
+
+      <div class="sheet-footer">
+        <button type="button" class="btn-primary full-width" id="btnSaveProfile">Asentar en Memoria</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       BOTTOM SHEET: MEMORIA Y RESPALDO .JSON
+       ========================================================= -->
+  <div class="sheet-overlay" id="memorySheet">
+    <div class="sheet-panel">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h2>💾 Memoria y Respaldo</h2>
+        <button type="button" class="icon-btn" id="btnCloseMemorySheet" aria-label="Cerrar memoria">✕</button>
+      </div>
+
+      <div class="sheet-body">
+        <div class="settings-card">
+          <div class="section-row-between">
+            <span>Uso de memoria local</span>
+            <strong id="storageUsageLabel">0 KB / 5 MB</strong>
+          </div>
+          <div class="storage-bar-track">
+            <div class="storage-bar-fill" id="storageBarFill"></div>
+          </div>
+          <p class="helper-text">Compatible 100% con los archivos de respaldo <code>.json</code> de Viernes PC.</p>
+        </div>
+
+        <div class="memory-actions">
+          <button type="button" class="btn-primary full-width" id="btnExportMemory">⬇️ Exportar Respaldo (.json)</button>
+          <button type="button" class="btn-secondary full-width" id="btnTriggerImport">⬆️ Importar Respaldo (.json)</button>
+          <input type="file" id="importFileInput" accept=".json,application/json" style="display:none;">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast flotante móvil -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Módulos de Viernes Mobil -->
+  <script src="./js/state.js"></script>
+  <script src="./js/theme.js"></script>
+  <script src="./js/voice.js"></script>
+  <script src="./js/avatar.js"></script>
+  <script src="./js/realtime.js"></script>
+  <script src="./js/gemini.js"></script>
+  <script src="./js/boletas.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
