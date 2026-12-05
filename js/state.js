@@ -53,9 +53,8 @@
     voiceEnabled: localStorage.getItem('viernes_voice_enabled') !== 'false',
     autoGreet: localStorage.getItem('viernes_mobile_auto_greet') !== 'false',
     batterySaver: localStorage.getItem('viernes_mobile_battery_saver') !== 'false',
-    geminiVoice: localStorage.getItem('viernes_mobile_gemini_voice') || 'Kore',
-    geminiVoiceStyle: localStorage.getItem('viernes_mobile_gemini_style') || 'neutro',
-    voiceRate: parseFloat(localStorage.getItem('viernes_mobile_voice_rate') || '1.02') || 1.02,
+    voiceName: localStorage.getItem('viernes_mobile_voice_name') || '',
+    voiceRate: parseFloat(localStorage.getItem('viernes_mobile_voice_rate') || '1.04') || 1.04,
 
     // Estados vivos
     isThinking: false,

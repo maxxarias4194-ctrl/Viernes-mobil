@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
-  <link rel="stylesheet" href="./css/mobile.css?v=11">
+  <link rel="stylesheet" href="./css/mobile.css?v=12">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -424,9 +424,9 @@
           <p class="helper-text" id="interfaceColorNote">Verde Neón (Original)</p>
         </div>
 
-        <!-- Voz Gemini 3.8 Flash-Lite TTS -->
+        <!-- Voz Local Rápida (Secuencial sin cortes) -->
         <div class="settings-card">
-          <h3>Voz (Gemini 3.8 Flash-Lite TTS)</h3>
+          <h3>Voz y Micrófono (Android)</h3>
           <div class="toggle-row">
             <span>Responder con voz</span>
             <label class="switch">
@@ -449,32 +449,14 @@
             </label>
           </div>
 
-          <div class="piper-box" style="margin-top:8px;">
-            <div class="form-section">
-              <label class="form-label" for="geminiVoiceSelect">Voz de estudio</label>
-              <select id="geminiVoiceSelect" class="field-input">
-                <option value="Kore">Kore — Firme y elegante (Femenina • Recomendada)</option>
-                <option value="Aoede">Aoede — Fluida y natural (Femenina)</option>
-                <option value="Sulafat">Sulafat — Cálida y serena (Femenina)</option>
-                <option value="Despina">Despina — Suave y sofisticada (Femenina)</option>
-                <option value="Leda">Leda — Clara y ágil (Femenina)</option>
-                <option value="Charon">Charon — Formal e informativa (Masculina)</option>
-                <option value="Orus">Orus — Firme y ejecutiva (Masculina)</option>
-              </select>
-            </div>
-            <div class="form-section">
-              <label class="form-label" for="geminiVoiceStyleSelect">Acento y estilo</label>
-              <select id="geminiVoiceStyleSelect" class="field-input">
-                <option value="neutro">Español elegante y formal (Mayordomo)</option>
-                <option value="argentino">Español argentino rioplatense cálido</option>
-                <option value="espana">Español de España sofisticado (estilo Ximena)</option>
-              </select>
-            </div>
+          <div class="form-section" style="margin-top:8px;">
+            <label class="form-label" for="voiceSelect">Voz local del celular (prioriza voces LOCAL)</label>
+            <select id="voiceSelect" class="field-input"></select>
           </div>
 
           <div class="form-section" style="margin-top:8px;">
-            <label class="form-label" for="voiceRateRange">Velocidad de voz: <span id="voiceRateValue">1.02x</span></label>
-            <input type="range" id="voiceRateRange" min="0.85" max="1.30" step="0.05" value="1.02" class="range-input">
+            <label class="form-label" for="voiceRateRange">Velocidad de voz: <span id="voiceRateValue">1.04x</span></label>
+            <input type="range" id="voiceRateRange" min="0.85" max="1.30" step="0.05" value="1.04" class="range-input">
           </div>
           <button type="button" class="btn-secondary full-width" id="btnTestVoice">🔊 Probar voz</button>
           <p class="helper-text" id="voiceDiagText" style="margin-top:2px;"></p>
@@ -557,13 +539,13 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Módulos de Viernes Mobil -->
-  <script src="./js/state.js?v=11"></script>
-  <script src="./js/theme.js?v=11"></script>
-  <script src="./js/voice.js?v=11"></script>
-  <script src="./js/avatar.js?v=11"></script>
-  <script src="./js/realtime.js?v=11"></script>
-  <script src="./js/gemini.js?v=11"></script>
-  <script src="./js/boletas.js?v=11"></script>
-  <script src="./js/app.js?v=11"></script>
+  <script src="./js/state.js?v=12"></script>
+  <script src="./js/theme.js?v=12"></script>
+  <script src="./js/voice.js?v=12"></script>
+  <script src="./js/avatar.js?v=12"></script>
+  <script src="./js/realtime.js?v=12"></script>
+  <script src="./js/gemini.js?v=12"></script>
+  <script src="./js/boletas.js?v=12"></script>
+  <script src="./js/app.js?v=12"></script>
 </body>
 </html>

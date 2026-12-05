@@ -31,7 +31,7 @@
       'weatherMetaGrid', 'weatherForecast', 'btnAskWeatherChat',
       'settingsSheet', 'btnCloseSettingsSheet', 'apiKeyInput', 'btnToggleKeyVis', 'modelSelect',
       'chkVoiceEnabled', 'chkAutoGreet', 'chkBatterySaver',
-      'geminiVoiceSelect', 'geminiVoiceStyleSelect', 'voiceRateRange', 'voiceRateValue',
+      'voiceSelect', 'voiceRateRange', 'voiceRateValue',
       'btnTestVoice', 'btnSaveSettings',
       'profileSheet', 'btnCloseProfileSheet', 'profileName', 'profileProfession',
       'profileFact1', 'profileFact2', 'profileFact3', 'btnSaveProfile',
@@ -566,10 +566,9 @@
     el.chkVoiceEnabled.checked = state.voiceEnabled;
     el.chkAutoGreet.checked = state.autoGreet;
     el.chkBatterySaver.checked = state.batterySaver;
-    if (el.geminiVoiceSelect) el.geminiVoiceSelect.value = state.geminiVoice || 'Kore';
-    if (el.geminiVoiceStyleSelect) el.geminiVoiceStyleSelect.value = state.geminiVoiceStyle || 'neutro';
     el.voiceRateRange.value = state.voiceRate;
     el.voiceRateValue.textContent = `${state.voiceRate.toFixed(2)}x`;
+    V.voice.loadVoices();
     V.theme.renderInterfaceColorPalette();
     V.avatar.renderAvatarPickerGrid();
     el.settingsSheet.classList.add('active');
@@ -804,14 +803,8 @@
 
     el.btnTestVoice.addEventListener('click', () => {
       V.voice.unlockAudio();
-      state.apiKey = el.apiKeyInput.value.trim() || state.apiKey;
-      if (!state.apiKey) {
-        V.showToast('Ingrese primero su llave de Google Gemini');
-        return;
-      }
-      state.geminiVoice = el.geminiVoiceSelect ? el.geminiVoiceSelect.value : state.geminiVoice;
-      state.geminiVoiceStyle = el.geminiVoiceStyleSelect ? el.geminiVoiceStyleSelect.value : state.geminiVoiceStyle;
-      state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.02;
+      state.voiceName = el.voiceSelect ? el.voiceSelect.value : state.voiceName;
+      state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.04;
       const prev = state.voiceEnabled;
       state.voiceEnabled = true;
       V.voice.speakText(V.getGreetingByHour());
@@ -823,17 +816,15 @@
       state.voiceEnabled = el.chkVoiceEnabled.checked;
       state.autoGreet = el.chkAutoGreet.checked;
       state.batterySaver = el.chkBatterySaver.checked;
-      state.geminiVoice = el.geminiVoiceSelect ? el.geminiVoiceSelect.value : 'Kore';
-      state.geminiVoiceStyle = el.geminiVoiceStyleSelect ? el.geminiVoiceStyleSelect.value : 'neutro';
-      state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.02;
+      state.voiceName = el.voiceSelect ? el.voiceSelect.value : '';
+      state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.04;
 
       localStorage.setItem('viernes_gemini_key', state.apiKey);
       localStorage.setItem('viernes_gemini_model', state.model);
       localStorage.setItem('viernes_voice_enabled', String(state.voiceEnabled));
       localStorage.setItem('viernes_mobile_auto_greet', String(state.autoGreet));
       localStorage.setItem('viernes_mobile_battery_saver', String(state.batterySaver));
-      localStorage.setItem('viernes_mobile_gemini_voice', state.geminiVoice);
-      localStorage.setItem('viernes_mobile_gemini_style', state.geminiVoiceStyle);
+      localStorage.setItem('viernes_mobile_voice_name', state.voiceName);
       localStorage.setItem('viernes_mobile_voice_rate', String(state.voiceRate));
 
       el.settingsSheet.classList.remove('active');
