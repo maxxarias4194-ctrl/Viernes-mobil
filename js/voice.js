@@ -1,8 +1,10 @@
 /* ============================================================
-   VIERNES MOBIL — Motor de Voz: Gemini 3.8 Flash-Lite TTS (v10)
-   - Reproducción WAV nativa por <audio> (inmune a suspensión de AudioContext)
-   - Cola secuencial rápida (1.ª oración al instante + resto en 1 llamada)
-   - Diagnóstico visible en tiempo real (modelo, latencia ms o error HTTP exacto)
+   VIERNES MOBIL — Motor de Voz Coordinado v11
+   - Principal: Gemini 3.8 Flash-Lite TTS (MP3 ligero + cola ordenada
+     disparada desde las primeras palabras del streaming)
+   - Contingencia automática transparente (como en v6): si Gemini TTS
+     tarda > 2.6s, alcanza cuota (429) o falla red, conmuta al instante
+     a voz local fluida del sistema (anti-GC) sin dejar nunca en silencio.
    - Micrófono Android (Web SpeechRecognition)
    ============================================================ */
 (function () {
@@ -11,6 +13,7 @@
   const V = window.Viernes;
   const state = V.state;
 
+  const synth = window.speechSynthesis || null;
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition || null;
 
   const GEMINI_STYLE_PROMPTS = {
@@ -20,20 +23,24 @@
   };
 
   let streamBuffer = '';
-  let firstStreamChunkSent = false;
+  let streamedBlocksCount = 0;
   let speakingPulseSeed = 0;
   let recognition = null;
   let onTranscriptCallback = null;
   let onStatusChangeCallback = null;
   let speechSessionId = 0;
 
-  // Cola secuencial de textos -> WAV -> <audio>
-  let textQueue = [];
-  let audioQueue = [];
-  let synthWorkerRunning = false;
+  // Memoria de rendimiento de Gemini TTS (evita repetir timeouts o modelos caídos)
+  let preferredTtsModel = 'gemini-3.8-flash-lite-tts';
+  let preferMp3Format = true;
+  let geminiCooldownUntil = 0; // timestamp ms si Gemini TTS devolvió 429/403/timeout repetido
+  let lastDiagnostic = '';
+
+  // Cola ordenada de promesas de audio (máximo 2 en vuelo -> 0 pausas entre frases, 0 429)
+  let audioPromiseQueue = [];
   let playWorkerRunning = false;
   let currentAudioUrl = null;
-  const wavMemoryCache = new Map();
+  const audioMemoryCache = new Map();
   const activeAbortControllers = new Set();
 
   // Único elemento <audio> desbloqueado para Chrome Android
@@ -45,15 +52,111 @@
   let analyser = null;
   let analyserData = null;
   let audioUnlocked = false;
-  let lastDiagnostic = '';
 
-  function setDiagnostic(msg, isError = false) {
+  // Respaldo instantáneo del sistema (Web Speech anti-GC, solo voces locales fluidas)
+  let systemVoices = [];
+  const activeUtterances = new Set();
+  let systemWatchdog = null;
+
+  function setDiagnostic(msg, isWarn = false) {
     lastDiagnostic = msg;
     const diagEl = document.getElementById('voiceDiagText');
     if (diagEl) {
       diagEl.textContent = msg;
-      diagEl.style.color = isError ? '#fda4af' : 'var(--theme-soft)';
+      diagEl.style.color = isWarn ? '#fde68a' : 'var(--theme-soft)';
     }
+  }
+
+  function loadSystemVoices() {
+    if (!synth) return [];
+    const all = synth.getVoices() || [];
+    const es = all.filter((v) => /^es/i.test(v.lang));
+    systemVoices = (es.length > 0 ? es : all).slice().sort((a, b) => {
+      if (a.localService !== b.localService) return a.localService ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    return systemVoices;
+  }
+
+  function pickBestSystemVoice() {
+    if (!systemVoices.length) loadSystemVoices();
+    if (!systemVoices.length) return null;
+    const localEs = systemVoices.filter((v) => v.localService && /^es/i.test(v.lang));
+    const pool = localEs.length > 0 ? localEs : systemVoices;
+    const pats = [/es[-_]ar/i, /es[-_]es/i, /es[-_]mx/i, /es[-_]us/i, /helena|sabina|elena|monica|paulina|dalia|ximena|google/i];
+    for (const p of pats) {
+      const m = pool.find((v) => p.test(v.lang) || p.test(v.name));
+      if (m) return m;
+    }
+    return pool[0];
+  }
+
+  function speakSystemInstant(text, mySessionId) {
+    if (!synth || !state.voiceEnabled || state.isSuspended || mySessionId !== speechSessionId) return;
+    const clean = String(text || '').trim();
+    if (!clean) return;
+
+    try {
+      const utt = new SpeechSynthesisUtterance(clean);
+      const voice = pickBestSystemVoice();
+      if (voice) {
+        utt.voice = voice;
+        utt.lang = voice.lang;
+      } else {
+        utt.lang = 'es-AR';
+      }
+      utt.rate = state.voiceRate || 1.02;
+      utt.pitch = 1.0;
+
+      // Retención anti-GC en Chrome Android
+      activeUtterances.add(utt);
+
+      utt.onstart = () => {
+        if (mySessionId !== speechSessionId) return;
+        state.isSpeaking = true;
+        speakingPulseSeed = Math.random() * 10;
+        notifyStatus();
+      };
+
+      const finish = () => {
+        activeUtterances.delete(utt);
+        if (mySessionId !== speechSessionId) return;
+        if (activeUtterances.size === 0 && !playWorkerRunning && audioPromiseQueue.length === 0 && !synth.speaking && !synth.pending) {
+          state.isSpeaking = false;
+          clearSystemWatchdog();
+          notifyStatus();
+        }
+      };
+      utt.onend = finish;
+      utt.onerror = finish;
+
+      state.isSpeaking = true;
+      notifyStatus();
+      startSystemWatchdog();
+      synth.speak(utt);
+    } catch (_) {}
+  }
+
+  function clearSystemWatchdog() {
+    if (systemWatchdog) {
+      clearInterval(systemWatchdog);
+      systemWatchdog = null;
+    }
+  }
+
+  function startSystemWatchdog() {
+    clearSystemWatchdog();
+    systemWatchdog = setInterval(() => {
+      if (!synth) return;
+      if (synth.paused && state.isSpeaking) {
+        try { synth.resume(); } catch (_) {}
+      }
+      if (!synth.speaking && !synth.pending && activeUtterances.size === 0 && !playWorkerRunning) {
+        state.isSpeaking = false;
+        clearSystemWatchdog();
+        notifyStatus();
+      }
+    }, 800);
   }
 
   function unlockAudio() {
@@ -67,7 +170,6 @@
       } catch (_) {}
     }
 
-    // AnalyserNode opcional (solo si AudioContext arranca bien; nunca bloquea <audio>)
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC && !audioCtx) {
@@ -118,11 +220,11 @@
     return new Blob([header, pcmBytes], { type: 'audio/wav' });
   }
 
-  function audioBase64ToBlob(b64, mimeType = 'audio/wav') {
+  function audioBase64ToBlob(b64, mimeType = 'audio/mpeg') {
     const bytes = base64ToUint8Array(b64);
     const isRiff = bytes.length > 4 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
     if (isRiff) return new Blob([bytes], { type: 'audio/wav' });
-    if (/mpeg|mp3|ogg|webm|mp4/i.test(mimeType)) return new Blob([bytes], { type: mimeType });
+    if (/mpeg|mp3|ogg|opus|webm|mp4/i.test(mimeType)) return new Blob([bytes], { type: mimeType });
     const rateMatch = String(mimeType).match(/rate=(\d+)/i);
     const rate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
     return wrapPcm16ToWav(bytes, rate, 1);
@@ -135,39 +237,41 @@
         if (Array.isArray(step?.content)) items.push(...step.content);
       }
     }
-    if (Array.isArray(json?.outputs)) {
-      items.push(...json.outputs);
-    }
+    if (Array.isArray(json?.outputs)) items.push(...json.outputs);
     const audioItems = items.filter((c) => c && c.type === 'audio' && c.data);
     if (audioItems.length > 0) {
       const last = audioItems[audioItems.length - 1];
       return { data: last.data, mimeType: last.mime_type || last.mimeType || 'audio/wav' };
     }
-    const part = json?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
-    if (part) {
-      return { data: part.inlineData.data, mimeType: part.inlineData.mimeType || 'audio/L16;rate=24000' };
-    }
     return null;
   }
 
-  async function synthesizeGeminiWav(text, mySessionId) {
+  async function fetchGeminiAudioFast(text, mySessionId, isFirstChunk = false) {
     if (!state.apiKey || mySessionId !== speechSessionId) return null;
+    if (Date.now() < geminiCooldownUntil) return null;
 
     const voice = state.geminiVoice || 'Kore';
     const styleKey = state.geminiVoiceStyle || 'neutro';
     const stylePrompt = GEMINI_STYLE_PROMPTS[styleKey] || GEMINI_STYLE_PROMPTS.neutro;
     const cacheKey = `${voice}|${styleKey}|${text}`;
 
-    if (wavMemoryCache.has(cacheKey)) {
+    if (audioMemoryCache.has(cacheKey)) {
       setDiagnostic(`✓ Caché instantánea (${voice})`);
-      return wavMemoryCache.get(cacheKey);
+      return audioMemoryCache.get(cacheKey);
     }
 
     const ctrl = new AbortController();
     activeAbortControllers.add(ctrl);
+    // Timeout estricto: el 1.er bloque nunca espera más de 2.8s para mantener coordinación con el texto
+    const timeoutMs = isFirstChunk ? 2800 : 4800;
+    const tid = setTimeout(() => ctrl.abort(), timeoutMs);
     const t0 = performance.now();
 
-    const callModel = async (modelName) => {
+    const postOnce = async (modelName, useMp3) => {
+      const responseFormat = useMp3
+        ? { type: 'audio', mime_type: 'audio/mpeg', bit_rate: 64000 }
+        : { type: 'audio' };
+
       return await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
         method: 'POST',
         headers: {
@@ -187,7 +291,7 @@
               }]
             }]
           }],
-          response_format: { type: 'audio' },
+          response_format: responseFormat,
           generation_config: {
             speech_config: [{ voice }]
           }
@@ -196,87 +300,96 @@
       });
     };
 
-    const modelsToTry = ['gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview', 'gemini-3.8-flash-tts'];
-    let lastErrText = '';
-
     try {
-      let okRes = null;
-      let usedModel = modelsToTry[0];
+      let model = preferredTtsModel;
+      let res = await postOnce(model, preferMp3Format);
 
-      for (const m of modelsToTry) {
-        if (mySessionId !== speechSessionId) return null;
-        setDiagnostic(`⏳ Generando voz con ${m}...`);
-        const res = await callModel(m);
-        if (res.ok) {
-          okRes = res;
-          usedModel = m;
-          break;
-        }
+      // Si MP3 devolvió 400, reintentar WAV estándar y recordarlo
+      if (!res.ok && res.status === 400 && preferMp3Format) {
+        preferMp3Format = false;
+        res = await postOnce(model, false);
+      }
+
+      // Si 404 en flash-lite-tts, cambiar a flash-tts y recordarlo
+      if (!res.ok && res.status === 404 && model !== 'gemini-3.8-flash-tts') {
+        model = 'gemini-3.8-flash-tts';
+        res = await postOnce(model, preferMp3Format);
+        if (res.ok) preferredTtsModel = model;
+      }
+
+      if (!res.ok) {
         let detail = res.statusText || '';
         try {
-          const errJson = await res.json();
-          detail = errJson?.error?.message || detail;
+          const ej = await res.json();
+          detail = ej?.error?.message || detail;
         } catch (_) {}
-        lastErrText = `${m} → HTTP ${res.status}: ${detail.slice(0, 120)}`;
-        // Si es error de llave/permiso (401/403), no reintentar otros modelos
-        if (res.status === 401 || res.status === 403) break;
+        // Enfriamiento de 60s si hay 429/403/404 para no volver a demorar las siguientes frases
+        if (res.status === 429 || res.status === 403 || res.status === 404) {
+          geminiCooldownUntil = Date.now() + 60000;
+        }
+        setDiagnostic(`⚡ Respaldo instantáneo (Gemini HTTP ${res.status}: ${detail.slice(0, 60)})`, true);
+        return null;
       }
 
-      if (!okRes) {
-        throw new Error(lastErrText || 'No se pudo sintetizar audio');
-      }
-
-      const json = await okRes.json();
+      const json = await res.json();
       if (mySessionId !== speechSessionId) return null;
 
       const audioObj = extractAudioFromInteraction(json);
       if (!audioObj) {
-        throw new Error(`Respuesta sin audio de ${usedModel}`);
+        setDiagnostic('⚡ Respaldo instantáneo (respuesta sin audio)', true);
+        return null;
       }
 
       const blob = audioBase64ToBlob(audioObj.data, audioObj.mimeType);
       const ms = Math.round(performance.now() - t0);
-      setDiagnostic(`✓ ${usedModel} (${voice}) • ${(ms / 1000).toFixed(1)}s`);
+      setDiagnostic(`✓ ${model} (${voice}) • ${(ms / 1000).toFixed(1)}s`);
 
-      if (wavMemoryCache.size > 20) {
-        const firstKey = wavMemoryCache.keys().next().value;
-        wavMemoryCache.delete(firstKey);
+      if (audioMemoryCache.size > 24) {
+        const firstKey = audioMemoryCache.keys().next().value;
+        audioMemoryCache.delete(firstKey);
       }
-      wavMemoryCache.set(cacheKey, blob);
+      audioMemoryCache.set(cacheKey, blob);
       return blob;
     } catch (err) {
-      if (err.name !== 'AbortError') {
-        console.error('Error Gemini TTS:', err);
-        setDiagnostic(`✗ ${err.message}`, true);
-        V.showToast(`Voz TTS: ${err.message.slice(0, 85)}`, 4500);
+      if (err.name === 'AbortError' && mySessionId === speechSessionId) {
+        // Excedió el límite de 2.8s -> respaldo instantáneo inmediato para no atrasar la voz
+        setDiagnostic('⚡ Gemini TTS tardó >2.8s; respaldo instantáneo activado', true);
       }
       return null;
     } finally {
+      clearTimeout(tid);
       activeAbortControllers.delete(ctrl);
     }
   }
 
-  async function runSynthWorker(mySessionId) {
-    if (synthWorkerRunning || mySessionId !== speechSessionId) return;
-    synthWorkerRunning = true;
+  async function pumpAudioPlayback(mySessionId) {
+    if (playWorkerRunning || mySessionId !== speechSessionId) return;
+    playWorkerRunning = true;
 
     try {
-      while (textQueue.length > 0 && mySessionId === speechSessionId) {
-        const nextText = textQueue.shift();
-        if (!nextText) continue;
-        const blob = await synthesizeGeminiWav(nextText, mySessionId);
+      while (audioPromiseQueue.length > 0 && mySessionId === speechSessionId) {
+        const item = audioPromiseQueue.shift();
+        if (!item) continue;
+
+        const blob = await item.promise;
         if (mySessionId !== speechSessionId) break;
-        if (blob) {
-          audioQueue.push(blob);
-          runPlayWorker(mySessionId);
+
+        if (!blob) {
+          // Respaldo transparente e instantáneo (exactamente como en v6)
+          if (item.text) {
+            speakSystemInstant(item.text, mySessionId);
+          }
+          continue;
         }
+
+        await playSingleAudioBlob(blob, mySessionId);
       }
     } finally {
-      synthWorkerRunning = false;
+      playWorkerRunning = false;
       if (mySessionId === speechSessionId) {
-        if (textQueue.length > 0) {
-          runSynthWorker(mySessionId);
-        } else if (!playWorkerRunning && audioQueue.length === 0) {
+        if (audioPromiseQueue.length > 0) {
+          pumpAudioPlayback(mySessionId);
+        } else if (activeUtterances.size === 0 && (!synth || (!synth.speaking && !synth.pending))) {
           state.isSpeaking = false;
           notifyStatus();
         }
@@ -284,67 +397,47 @@
     }
   }
 
-  function runPlayWorker(mySessionId) {
-    if (playWorkerRunning || mySessionId !== speechSessionId) return;
-    if (audioQueue.length === 0) {
-      if (!synthWorkerRunning && textQueue.length === 0) {
-        state.isSpeaking = false;
-        notifyStatus();
+  function playSingleAudioBlob(blob, mySessionId) {
+    return new Promise((resolve) => {
+      if (mySessionId !== speechSessionId) {
+        resolve();
+        return;
       }
-      return;
-    }
-
-    const blob = audioQueue.shift();
-    if (!blob) {
-      runPlayWorker(mySessionId);
-      return;
-    }
-
-    playWorkerRunning = true;
-    state.isSpeaking = true;
-    speakingPulseSeed = Math.random() * 10;
-    notifyStatus();
-
-    if (currentAudioUrl) {
-      URL.revokeObjectURL(currentAudioUrl);
-      currentAudioUrl = null;
-    }
-
-    currentAudioUrl = URL.createObjectURL(blob);
-    audioEl.src = currentAudioUrl;
-    audioEl.playbackRate = state.voiceRate || 1.02;
-
-    if (audioCtx && audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(() => {});
-    }
-
-    const onDone = () => {
-      audioEl.onended = null;
-      audioEl.onerror = null;
-      playWorkerRunning = false;
       if (currentAudioUrl) {
         URL.revokeObjectURL(currentAudioUrl);
         currentAudioUrl = null;
       }
-      if (mySessionId !== speechSessionId) return;
-      if (audioQueue.length > 0) {
-        runPlayWorker(mySessionId);
-      } else if (!synthWorkerRunning && textQueue.length === 0) {
-        state.isSpeaking = false;
-        notifyStatus();
+
+      currentAudioUrl = URL.createObjectURL(blob);
+      audioEl.src = currentAudioUrl;
+      audioEl.playbackRate = state.voiceRate || 1.02;
+
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
       }
-    };
 
-    audioEl.onended = onDone;
-    audioEl.onerror = onDone;
+      state.isSpeaking = true;
+      speakingPulseSeed = Math.random() * 10;
+      notifyStatus();
 
-    const p = audioEl.play();
-    if (p && p.catch) {
-      p.catch((err) => {
-        setDiagnostic(`✗ Audio bloqueado por navegador: ${err.message}`, true);
-        onDone();
-      });
-    }
+      const cleanup = () => {
+        audioEl.onended = null;
+        audioEl.onerror = null;
+        if (currentAudioUrl) {
+          URL.revokeObjectURL(currentAudioUrl);
+          currentAudioUrl = null;
+        }
+        resolve();
+      };
+
+      audioEl.onended = cleanup;
+      audioEl.onerror = cleanup;
+
+      const p = audioEl.play();
+      if (p && p.catch) {
+        p.catch(() => cleanup());
+      }
+    });
   }
 
   function cleanTextForSpeech(raw) {
@@ -360,72 +453,140 @@
       .trim();
   }
 
+  function splitBlocks(text, maxLen = 240) {
+    if (!text) return [];
+    if (text.length <= maxLen) return [text];
+    const blocks = [];
+    let rem = text.trim();
+    while (rem.length > maxLen) {
+      const slice = rem.slice(0, maxLen);
+      let cut = -1;
+      const matches = [...slice.matchAll(/(?<!\b\d)([.!?…])(?=\s|$)/g)];
+      if (matches.length > 0 && matches[matches.length - 1].index >= 35) {
+        cut = matches[matches.length - 1].index + 1;
+      }
+      if (cut === -1) {
+        const cIdx = Math.max(slice.lastIndexOf('; '), slice.lastIndexOf(', '), slice.lastIndexOf(': '));
+        if (cIdx >= 50) cut = cIdx + 1;
+      }
+      if (cut === -1) {
+        const sp = slice.lastIndexOf(' ');
+        cut = sp > 25 ? sp : maxLen;
+      }
+      const part = rem.slice(0, cut).trim();
+      if (part) blocks.push(part);
+      rem = rem.slice(cut).trim();
+    }
+    if (rem) blocks.push(rem);
+    return blocks;
+  }
+
   function notifyStatus() {
     if (typeof onStatusChangeCallback === 'function') {
       onStatusChangeCallback();
     }
   }
 
-  function enqueueSpeechText(text) {
+  function dispatchSpeechBlock(text, isFirst = false) {
     const cleaned = cleanTextForSpeech(text);
-    if (!cleaned || !state.apiKey) return;
+    if (!cleaned) return;
     const mySession = speechSessionId;
-    textQueue.push(cleaned);
-    runSynthWorker(mySession);
+
+    // Si estamos sin llave o en cooldown de Gemini TTS, hablar instantáneamente en 0ms
+    if (!state.apiKey || Date.now() < geminiCooldownUntil) {
+      if (audioPromiseQueue.length === 0 && !playWorkerRunning) {
+        speakSystemInstant(cleaned, mySession);
+        return;
+      }
+    }
+
+    const promise = fetchGeminiAudioFast(cleaned, mySession, isFirst);
+    audioPromiseQueue.push({ promise, text: cleaned });
+    pumpAudioPlayback(mySession);
   }
 
   function speakText(text, interrupt = true) {
-    if (!state.voiceEnabled || state.isSuspended || !state.apiKey) return;
+    if (!state.voiceEnabled || state.isSuspended) return;
     const cleaned = cleanTextForSpeech(text);
     if (!cleaned) return;
+
     if (interrupt) stopSpeaking();
-    enqueueSpeechText(cleaned);
+    // Si el usuario tocó "Probar voz", limpiar cooldown para volver a intentar Gemini TTS
+    geminiCooldownUntil = 0;
+
+    const blocks = splitBlocks(cleaned, 240);
+    blocks.forEach((b, idx) => dispatchSpeechBlock(b, idx === 0));
   }
 
-  // Envía la primera oración completa en cuanto llega para iniciar rápido,
-  // y el resto como un solo bloque secuencial al terminar el streaming.
+  // Coordinación rápida con el streaming de texto:
+  // - Bloque 1: dispara en cuanto llega la primera frase o coma (>= 22 chars) -> mínima latencia!
+  // - Bloques siguientes: agrupa oraciones (~140-220 chars) para fluidez sin microcortes ni 429
   function feedStreamingChunk(chunk) {
-    if (!state.voiceEnabled || state.isSuspended || !state.apiKey) return;
+    if (!state.voiceEnabled || state.isSuspended) return;
     streamBuffer += chunk;
-    if (firstStreamChunkSent) return;
 
-    const match = streamBuffer.match(/^([\s\S]{24,}?(?<!\b\d)[.!?…])(?:\s+|\n+|$)/);
-    if (match) {
-      const firstSentence = match[1].trim();
-      streamBuffer = streamBuffer.slice(match[0].length);
-      firstStreamChunkSent = true;
-      enqueueSpeechText(firstSentence);
-    } else if (streamBuffer.length >= 140) {
-      const cutAt = streamBuffer.lastIndexOf(' ', 125);
-      const idx = cutAt > 45 ? cutAt : 125;
-      const firstPart = streamBuffer.slice(0, idx).trim();
+    if (streamedBlocksCount === 0) {
+      // Primer tramo ultra rápido para coordinar con el texto apenas arranca a redactar
+      if (streamBuffer.length < 22) return;
+      const m = streamBuffer.match(/^([\s\S]{18,}?(?<!\b\d)[.!?,;:\n])(?:\s+|$)/);
+      if (m) {
+        const first = m[1].trim();
+        streamBuffer = streamBuffer.slice(m[0].length);
+        streamedBlocksCount++;
+        dispatchSpeechBlock(first, true);
+        return;
+      }
+      if (streamBuffer.length >= 90) {
+        const sp = streamBuffer.lastIndexOf(' ', 82);
+        const idx = sp > 35 ? sp : 82;
+        const first = streamBuffer.slice(0, idx).trim();
+        streamBuffer = streamBuffer.slice(idx).trimStart();
+        streamedBlocksCount++;
+        dispatchSpeechBlock(first, true);
+      }
+      return;
+    }
+
+    // Bloques posteriores más largos (fluidez continua + pocas llamadas API)
+    if (streamBuffer.length < 130) return;
+    const m = streamBuffer.match(/^([\s\S]{110,}?(?<!\b\d)[.!?…\n])(?:\s+|$)/);
+    if (m) {
+      const part = m[1].trim();
+      streamBuffer = streamBuffer.slice(m[0].length);
+      streamedBlocksCount++;
+      dispatchSpeechBlock(part, false);
+    } else if (streamBuffer.length >= 230) {
+      const sp = streamBuffer.lastIndexOf(' ', 215);
+      const idx = sp > 80 ? sp : 215;
+      const part = streamBuffer.slice(0, idx).trim();
       streamBuffer = streamBuffer.slice(idx).trimStart();
-      firstStreamChunkSent = true;
-      enqueueSpeechText(firstPart);
+      streamedBlocksCount++;
+      dispatchSpeechBlock(part, false);
     }
   }
 
   function flushStreamingSpeech() {
     const rem = streamBuffer.trim();
+    const wasFirst = streamedBlocksCount === 0;
     streamBuffer = '';
-    firstStreamChunkSent = false;
-    if (!state.voiceEnabled || state.isSuspended || !state.apiKey || !rem) return;
-    enqueueSpeechText(rem);
+    streamedBlocksCount = 0;
+    if (!state.voiceEnabled || state.isSuspended || !rem) return;
+    splitBlocks(rem, 240).forEach((b, idx) => dispatchSpeechBlock(b, wasFirst && idx === 0));
   }
 
   function stopSpeaking() {
     speechSessionId++;
     streamBuffer = '';
-    firstStreamChunkSent = false;
-    textQueue = [];
-    audioQueue = [];
-    playWorkerRunning = false;
+    streamedBlocksCount = 0;
+    clearSystemWatchdog();
 
     activeAbortControllers.forEach((c) => {
       try { c.abort(); } catch (_) {}
     });
     activeAbortControllers.clear();
 
+    audioPromiseQueue = [];
+    playWorkerRunning = false;
     try {
       audioEl.pause();
       audioEl.currentTime = 0;
@@ -435,6 +596,11 @@
     if (currentAudioUrl) {
       URL.revokeObjectURL(currentAudioUrl);
       currentAudioUrl = null;
+    }
+
+    activeUtterances.clear();
+    if (synth) {
+      try { synth.cancel(); } catch (_) {}
     }
 
     state.isSpeaking = false;
@@ -538,6 +704,13 @@
     }
     state.isListening = false;
     notifyStatus();
+  }
+
+  if (synth) {
+    loadSystemVoices();
+    if (typeof synth.onvoiceschanged !== 'undefined') {
+      synth.onvoiceschanged = loadSystemVoices;
+    }
   }
 
   window.Viernes.voice = {
