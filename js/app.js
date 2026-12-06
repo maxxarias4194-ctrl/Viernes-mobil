@@ -31,7 +31,7 @@
       'weatherMetaGrid', 'weatherForecast', 'btnAskWeatherChat',
       'settingsSheet', 'btnCloseSettingsSheet', 'apiKeyInput', 'btnToggleKeyVis', 'modelSelect',
       'chkVoiceEnabled', 'chkAutoGreet', 'chkBatterySaver',
-      'voiceSelect', 'voiceRateRange', 'voiceRateValue',
+      'voiceSelect', 'voiceRateRange', 'voiceRateValue', 'ttsWorkerUrlInput',
       'btnTestVoice', 'btnSaveSettings',
       'profileSheet', 'btnCloseProfileSheet', 'profileName', 'profileProfession',
       'profileFact1', 'profileFact2', 'profileFact3', 'btnSaveProfile',
@@ -568,6 +568,9 @@
     el.chkBatterySaver.checked = state.batterySaver;
     el.voiceRateRange.value = state.voiceRate;
     el.voiceRateValue.textContent = `${state.voiceRate.toFixed(2)}x`;
+    if (el.ttsWorkerUrlInput) {
+      el.ttsWorkerUrlInput.value = state.ttsWorkerUrl || V.DEFAULT_TTS_WORKER_URL;
+    }
     V.voice.loadVoices();
     V.theme.renderInterfaceColorPalette();
     V.avatar.renderAvatarPickerGrid();
@@ -803,7 +806,10 @@
 
     el.btnTestVoice.addEventListener('click', () => {
       V.voice.unlockAudio();
-      state.voiceName = el.voiceSelect ? el.voiceSelect.value : state.voiceName;
+      state.edgeVoice = el.voiceSelect ? (el.voiceSelect.value || 'es-AR-ElenaNeural') : state.edgeVoice;
+      if (el.ttsWorkerUrlInput && el.ttsWorkerUrlInput.value.trim()) {
+        state.ttsWorkerUrl = el.ttsWorkerUrlInput.value.trim().replace(/\/+$/, '');
+      }
       state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.04;
       const prev = state.voiceEnabled;
       state.voiceEnabled = true;
@@ -816,7 +822,10 @@
       state.voiceEnabled = el.chkVoiceEnabled.checked;
       state.autoGreet = el.chkAutoGreet.checked;
       state.batterySaver = el.chkBatterySaver.checked;
-      state.voiceName = el.voiceSelect ? el.voiceSelect.value : '';
+      state.edgeVoice = el.voiceSelect ? (el.voiceSelect.value || 'es-AR-ElenaNeural') : 'es-AR-ElenaNeural';
+      state.ttsWorkerUrl = (el.ttsWorkerUrlInput && el.ttsWorkerUrlInput.value.trim())
+        ? el.ttsWorkerUrlInput.value.trim().replace(/\/+$/, '')
+        : V.DEFAULT_TTS_WORKER_URL;
       state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.04;
 
       localStorage.setItem('viernes_gemini_key', state.apiKey);
@@ -824,11 +833,13 @@
       localStorage.setItem('viernes_voice_enabled', String(state.voiceEnabled));
       localStorage.setItem('viernes_mobile_auto_greet', String(state.autoGreet));
       localStorage.setItem('viernes_mobile_battery_saver', String(state.batterySaver));
-      localStorage.setItem('viernes_mobile_voice_name', state.voiceName);
+      localStorage.setItem('viernes_mobile_edge_voice', state.edgeVoice);
+      localStorage.setItem('viernes_mobile_tts_worker_url', state.ttsWorkerUrl);
       localStorage.setItem('viernes_mobile_voice_rate', String(state.voiceRate));
 
       el.settingsSheet.classList.remove('active');
       updateStatusUI();
+      V.voice.warmUpWorker();
       V.showToast('Ajustes guardados, señor');
     });
 

@@ -13,6 +13,17 @@
     fact3: ''
   };
 
+  const DEFAULT_TTS_WORKER_URL = 'https://viernes-voz.maxxarias4194.workers.dev';
+
+  const EDGE_VOICES = [
+    { id: 'es-AR-ElenaNeural', label: 'Elena — Argentina (Recomendada)' },
+    { id: 'es-ES-XimenaNeural', label: 'Ximena — España (Elegante)' },
+    { id: 'es-MX-DaliaNeural', label: 'Dalia — México (Natural)' },
+    { id: 'es-CO-SalomeNeural', label: 'Salomé — Colombia (Cálida)' },
+    { id: 'es-UY-ValentinaNeural', label: 'Valentina — Uruguay (Rioplatense)' },
+    { id: 'es-AR-TomasNeural', label: 'Tomás — Argentina (Masculina)' }
+  ];
+
   const VALID_MODELS = [
     'gemini-3.5-flash-lite',
     'gemini-3.1-flash-lite',
@@ -54,6 +65,8 @@
     autoGreet: localStorage.getItem('viernes_mobile_auto_greet') !== 'false',
     batterySaver: localStorage.getItem('viernes_mobile_battery_saver') !== 'false',
     voiceName: localStorage.getItem('viernes_mobile_voice_name') || '',
+    edgeVoice: localStorage.getItem('viernes_mobile_edge_voice') || 'es-AR-ElenaNeural',
+    ttsWorkerUrl: (localStorage.getItem('viernes_mobile_tts_worker_url') || DEFAULT_TTS_WORKER_URL).replace(/\/+$/, ''),
     voiceRate: parseFloat(localStorage.getItem('viernes_mobile_voice_rate') || '1.04') || 1.04,
 
     // Estados vivos
@@ -204,6 +217,8 @@
   window.Viernes = {
     state,
     DEFAULT_PROFILE,
+    DEFAULT_TTS_WORKER_URL,
+    EDGE_VOICES,
     VALID_MODELS,
     getGreetingByHour,
     formatTime,
