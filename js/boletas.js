@@ -46,7 +46,7 @@
       subtitulo: 'Mantenimiento de parque',
       pie: 'Gracias!',
       colorMain,
-      items: [{ fecha: '', importe: 0 }]
+      items: [{ fecha: '', detalle: '', importe: 0 }]
     };
   }
 
@@ -84,7 +84,7 @@
   function drawBoletaToCanvas(targetCanvas, boleta) {
     if (!targetCanvas || !boleta) return;
     const c = targetCanvas.getContext('2d');
-    const items = (boleta.items && boleta.items.length > 0) ? boleta.items : [{ fecha: '', importe: 0 }];
+    const items = (boleta.items && boleta.items.length > 0) ? boleta.items : [{ fecha: '', detalle: '', importe: 0 }];
     const total = items.reduce((acc, it) => acc + parseImporteNumber(it.importe), 0);
 
     const W = 760;
@@ -155,13 +155,20 @@
     c.fillStyle = colors.soft;
     c.fill();
 
-    c.font = '700 40px "Segoe UI", Roboto, Arial, sans-serif';
+    c.font = '700 36px "Segoe UI", Roboto, Arial, sans-serif';
     c.fillStyle = colors.main;
     c.textBaseline = 'middle';
+    const colFechaX = tblX + 28;
+    const colDetX = tblX + Math.round(tblW * 0.46);
+    const colImpX = tblX + tblW - 28;
+    const maxDetW = 240;
+
     c.textAlign = 'left';
-    c.fillText('Fecha', tblX + 36, tblY + tblHeaderH / 2 + 2);
+    c.fillText('Fecha', colFechaX, tblY + tblHeaderH / 2 + 2);
+    c.textAlign = 'center';
+    c.fillText('Detalles', colDetX, tblY + tblHeaderH / 2 + 2);
     c.textAlign = 'right';
-    c.fillText('Importe', tblX + tblW - 36, tblY + tblHeaderH / 2 + 2);
+    c.fillText('Importe', colImpX, tblY + tblHeaderH / 2 + 2);
 
     items.forEach((it, idx) => {
       const ry = tblY + tblHeaderH + idx * rowH;
@@ -169,18 +176,70 @@
       c.fillRect(tblX, ry, tblW, rowH);
 
       const rowFecha = String(it.fecha || '').trim();
+      const rowDetalle = String(it.detalle || '').trim();
       const rowImp = parseImporteNumber(it.importe);
 
-      c.font = '400 42px "Segoe UI", Roboto, Arial, sans-serif';
-      c.fillStyle = '#22252a';
       c.textBaseline = 'middle';
+      c.fillStyle = '#22252a';
+
+      // Columna 1: Fecha
+      c.font = '400 38px "Segoe UI", Roboto, Arial, sans-serif';
       c.textAlign = 'left';
       if (rowFecha) {
-        c.fillText(rowFecha, tblX + 36, ry + rowH / 2 + 2);
+        let fSize = 38;
+        while (c.measureText(rowFecha).width > 135 && fSize > 26) {
+          fSize -= 2;
+          c.font = `400 ${fSize}px "Segoe UI", Roboto, Arial, sans-serif`;
+        }
+        c.fillText(rowFecha, colFechaX, ry + rowH / 2 + 2);
       }
+
+      // Columna 2: Detalles (opcional; si está vacío queda en blanco)
+      if (rowDetalle) {
+        c.fillStyle = '#374151';
+        c.textAlign = 'center';
+        let dSize = 30;
+        c.font = `400 ${dSize}px "Segoe UI", Roboto, Arial, sans-serif`;
+        if (c.measureText(rowDetalle).width <= maxDetW) {
+          c.fillText(rowDetalle, colDetX, ry + rowH / 2 + 2);
+        } else {
+          // Intentar 2 líneas prolijas o ajustar tamaño para no tocar Fecha ni Importe
+          dSize = 24;
+          c.font = `400 ${dSize}px "Segoe UI", Roboto, Arial, sans-serif`;
+          const words = rowDetalle.split(/\s+/);
+          let line1 = '';
+          let line2 = '';
+          for (const w of words) {
+            const try1 = line1 ? `${line1} ${w}` : w;
+            if (!line2 && c.measureText(try1).width <= maxDetW) {
+              line1 = try1;
+            } else {
+              line2 = line2 ? `${line2} ${w}` : w;
+            }
+          }
+          if (!line1) { line1 = rowDetalle; line2 = ''; }
+          if (!line2) {
+            while (c.measureText(line1).width > maxDetW && dSize > 18) {
+              dSize -= 2;
+              c.font = `400 ${dSize}px "Segoe UI", Roboto, Arial, sans-serif`;
+            }
+            c.fillText(line1, colDetX, ry + rowH / 2 + 2);
+          } else {
+            while (c.measureText(line2).width > maxDetW && line2.length > 4) {
+              line2 = line2.slice(0, -2) + '…';
+            }
+            c.fillText(line1, colDetX, ry + rowH / 2 - 14);
+            c.fillText(line2, colDetX, ry + rowH / 2 + 16);
+          }
+        }
+      }
+
+      // Columna 3: Importe
+      c.fillStyle = '#22252a';
+      c.font = '400 38px "Segoe UI", Roboto, Arial, sans-serif';
       c.textAlign = 'right';
       if (rowImp > 0) {
-        c.fillText(formatPesoAR(rowImp), tblX + tblW - 36, ry + rowH / 2 + 2);
+        c.fillText(formatPesoAR(rowImp), colImpX, ry + rowH / 2 + 2);
       }
     });
 
@@ -316,17 +375,26 @@
 
         const inpFecha = document.createElement('input');
         inpFecha.type = 'text';
-        inpFecha.placeholder = 'Ej: 5/11';
+        inpFecha.placeholder = '5/11';
         inpFecha.value = row.fecha || '';
         inpFecha.addEventListener('input', (e) => {
           row.fecha = e.target.value;
           updatePreviewOnly();
         });
 
+        const inpDet = document.createElement('input');
+        inpDet.type = 'text';
+        inpDet.placeholder = 'Opcional';
+        inpDet.value = row.detalle || '';
+        inpDet.addEventListener('input', (e) => {
+          row.detalle = e.target.value;
+          updatePreviewOnly();
+        });
+
         const inpImp = document.createElement('input');
         inpImp.type = 'text';
         inpImp.inputMode = 'numeric';
-        inpImp.placeholder = 'Ej: 70000';
+        inpImp.placeholder = '70000';
         inpImp.value = row.importe ? String(row.importe) : '';
         inpImp.addEventListener('input', (e) => {
           row.importe = parseImporteNumber(e.target.value);
@@ -342,12 +410,13 @@
           if (b.items.length > 1) {
             b.items.splice(idx, 1);
           } else {
-            b.items[0] = { fecha: '', importe: 0 };
+            b.items[0] = { fecha: '', detalle: '', importe: 0 };
           }
           renderEditorUI();
         });
 
         div.appendChild(inpFecha);
+        div.appendChild(inpDet);
         div.appendChild(inpImp);
         div.appendChild(delBtn);
         rowsEl.appendChild(div);
@@ -405,11 +474,14 @@
 Extrae TODOS los clientes completos visibles en la hoja (pueden estar separados por líneas horizontales). Ignora fragmentos cortados arriba o abajo que no tengan nombre visible, salvo que toda la foto sea un solo cliente.
 Para cada cliente devuelve:
 - "nombre": el nombre del cliente con inicial mayúscula (ej: "German").
-- "items": lista de objetos con "fecha" (texto exacto como "5/11", "12/11") e "importe" (número entero sin signo $ ni puntos, ej: 70000 o 7000 según lo escrito).
+- "items": lista de objetos con:
+  * "fecha": texto exacto como "5/11", "12/11".
+  * "detalle": texto breve de cualquier aclaración, trabajo extra o nota escrita a mano junto a esa fila (ej: "poda", "veneno", "limpieza", "corte + bordeo"). Si NO hay ningún detalle escrito a mano en esa fila, devuelve cadena vacía "". No inventes detalles.
+  * "importe": número entero sin signo $ ni puntos, ej: 70000 o 7000 según lo escrito.
 - "totalEscrito": número entero del total escrito al pie si aparece, o null si no se ve.
 
 Responde EXCLUSIVAMENTE con un JSON válido sin texto extra ni bloques de código, con este formato exacto:
-{"boletas":[{"nombre":"German","items":[{"fecha":"5/11","importe":70000}],"totalEscrito":280000}]}`;
+{"boletas":[{"nombre":"German","items":[{"fecha":"5/11","detalle":"","importe":70000},{"fecha":"12/11","detalle":"poda","importe":85000}],"totalEscrito":155000}]}`;
 
       const modelToCall = state.model || 'gemini-3.5-flash-lite';
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelToCall}:generateContent?key=${state.apiKey}`;
@@ -451,9 +523,10 @@ Responde EXCLUSIVAMENTE con un JSON válido sin texto extra ni bloques de códig
       boletaState.boletas = extracted.map((b, idx) => {
         const cleanItems = (Array.isArray(b.items) ? b.items : []).map((it) => ({
           fecha: String(it.fecha || '').trim(),
+          detalle: String(it.detalle || '').trim(),
           importe: parseImporteNumber(it.importe)
         }));
-        if (cleanItems.length === 0) cleanItems.push({ fecha: '', importe: 0 });
+        if (cleanItems.length === 0) cleanItems.push({ fecha: '', detalle: '', importe: 0 });
         const calcSum = cleanItems.reduce((a, x) => a + x.importe, 0);
         if (b.totalEscrito && Math.abs(parseImporteNumber(b.totalEscrito) - calcSum) > 0) {
           mismatchWarning = true;
@@ -650,7 +723,7 @@ Responde EXCLUSIVAMENTE con un JSON válido sin texto extra ni bloques de códig
       btnAddRow.addEventListener('click', () => {
         const b = getCurrentBoleta();
         const lastImp = b.items.length ? b.items[b.items.length - 1].importe : 0;
-        b.items.push({ fecha: '', importe: lastImp });
+        b.items.push({ fecha: '', detalle: '', importe: lastImp });
         renderEditorUI();
       });
     }
