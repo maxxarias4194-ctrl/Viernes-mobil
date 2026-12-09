@@ -139,6 +139,78 @@
     return await fetchOpenMeteo(target.lat, target.lon, target.name);
   }
 
+  /* ------------------------------------------------------------
+     NOTICIAS EN TIEMPO REAL (vía Cloudflare Worker /news)
+     ------------------------------------------------------------ */
+  const newsClientCache = new Map();
+  const NEWS_CACHE_TTL_MS = 180000; // 3 minutos en memoria local
+
+  const NEWS_CAT_LABELS = {
+    local: 'Locales (Plottier / Neuquén)',
+    nacional: 'Nacionales (Argentina)',
+    internacional: 'Internacionales (Mundo)',
+    all: 'Resumen General (Local, Nacional y Mundo)'
+  };
+
+  function getNewsWorkerBase() {
+    const V = window.Viernes || {};
+    const st = V.state || {};
+    return (st.ttsWorkerUrl || V.DEFAULT_TTS_WORKER_URL || 'https://viernes-voz.maxxarias4194.workers.dev')
+      .trim()
+      .replace(/\/+$/, '');
+  }
+
+  function formatNewsTime(isoStr) {
+    if (!isoStr) return 'Reciente';
+    const ts = Date.parse(isoStr);
+    if (isNaN(ts)) return 'Reciente';
+    const diffMin = Math.floor((Date.now() - ts) / 60000);
+    if (diffMin < 2) return 'Ahora';
+    if (diffMin < 60) return `Hace ${diffMin} min`;
+    const diffHrs = Math.floor(diffMin / 60);
+    if (diffHrs < 24) return `Hace ${diffHrs} h`;
+    const d = new Date(ts);
+    return d.toLocaleDateString('es-AR', { day: '2-digit', month: 'short' });
+  }
+
+  async function getNews(category = 'local', { query = '', forceRefresh = false } = {}) {
+    const cat = ['local', 'nacional', 'internacional', 'all'].includes(category) ? category : 'local';
+    const q = String(query || '').trim();
+    const cacheKey = `${cat}|${q.toLowerCase()}`;
+
+    if (!forceRefresh && newsClientCache.has(cacheKey)) {
+      const hit = newsClientCache.get(cacheKey);
+      if (Date.now() - hit.savedAt < NEWS_CACHE_TTL_MS) {
+        return hit.data;
+      }
+    }
+
+    const base = getNewsWorkerBase();
+    const params = new URLSearchParams({ cat });
+    if (q) params.set('q', q);
+    if (forceRefresh) params.set('fresh', '1');
+
+    const ctrl = new AbortController();
+    const tid = setTimeout(() => ctrl.abort(), 9000);
+    try {
+      const resp = await fetch(`${base}/news?${params.toString()}`, {
+        method: 'GET',
+        mode: 'cors',
+        cache: forceRefresh ? 'no-store' : 'default',
+        signal: ctrl.signal
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      if (!data || !Array.isArray(data.items)) {
+        throw new Error('Respuesta de noticias inválida');
+      }
+      newsClientCache.set(cacheKey, { savedAt: Date.now(), data });
+      return data;
+    } finally {
+      clearTimeout(tid);
+    }
+  }
+
   function detectIntent(text) {
     if (!text) return null;
     const norm = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -162,6 +234,22 @@
         scope = 'argentina';
       }
       return { type: 'weather', scope };
+    }
+
+    // 3. Noticias en tiempo real (Locales, Nacionales, Internacionales)
+    const hasNewsWord = /\b(noticia|noticias|novedades|actualidad|titular|titulares|diario|diarios|portales|parte informativo|que paso hoy|que esta pasando|ultimas novedades|ultimo momento)\b/.test(norm);
+    const hasPortalName = /\b(plottier informa|top noticias|lm neuquen|la manana de neuquen|rio negro|mejor informado|c5n|la nacion|a24|infobae|cnn|bbc mundo|dw|france 24)\b/.test(norm);
+    if (hasNewsWord || hasPortalName) {
+      let scope = 'all';
+      if (/\b(internacional|internacionales|mundo|mundial|exterior|global|cnn|bbc|dw|france 24)\b/.test(norm)) {
+        scope = 'internacional';
+      } else if (/\b(nacional|nacionales|argentina|del pais|en el pais|c5n|la nacion|a24|infobae)\b/.test(norm)) {
+        scope = 'nacional';
+      } else if (/\b(local|locales|plottier|neuquen|alto valle|patagonia|rio negro|lm neuquen|top noticias|plottier informa|mejor informado|regional|regionales|provincia|ciudad|aca)\b/.test(norm)) {
+        scope = 'local';
+      }
+      const openPanel = /\b(abre|abrir|abri|mostra|mostrar|ver panel)\b/.test(norm) && /\b(panel|seccion|modulo)\b/.test(norm);
+      return { type: 'news', scope, openPanel };
     }
 
     // 3. YouTube móvil
@@ -196,7 +284,10 @@
 
   window.Viernes.realtime = {
     COORDS,
+    NEWS_CAT_LABELS,
     getWeather,
+    getNews,
+    formatNewsTime,
     detectIntent
   };
 })();

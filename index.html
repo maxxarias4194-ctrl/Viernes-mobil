@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
-  <link rel="stylesheet" href="./css/mobile.css?v=13">
+  <link rel="stylesheet" href="./css/mobile.css?v=14">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -143,6 +143,7 @@
     <!-- Barra de accesos rápidos táctiles -->
     <div class="quick-chips" id="quickChips">
       <button type="button" class="quick-chip" data-action="boletas">🧾 Boleta</button>
+      <button type="button" class="quick-chip" data-action="news">📰 Noticias</button>
       <button type="button" class="quick-chip" data-action="weather">🌤️ Clima Plottier</button>
       <button type="button" class="quick-chip" data-action="weather-gps">📍 Mi GPS</button>
       <button type="button" class="quick-chip" data-action="youtube">▶️ YouTube</button>
@@ -233,6 +234,7 @@
 
     <div class="drawer-footer">
       <button type="button" class="drawer-nav-btn" id="btnDrawerBoletas">🧾 Boletas Mantenimiento</button>
+      <button type="button" class="drawer-nav-btn" id="btnDrawerNews">📰 Noticias en Tiempo Real</button>
       <button type="button" class="drawer-nav-btn" id="btnDrawerWeather">🌤️ Clima en Tiempo Real</button>
       <button type="button" class="drawer-nav-btn" id="btnDrawerProfile">👤 Ficha Personal</button>
       <button type="button" class="drawer-nav-btn" id="btnDrawerMemory">💾 Respaldo y Memoria</button>
@@ -373,6 +375,40 @@
 
       <div class="sheet-footer">
         <button type="button" class="btn-primary full-width" id="btnAskWeatherChat">Pedir informe a Viernes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       BOTTOM SHEET: NOTICIAS EN TIEMPO REAL (LOCALES / NAC / MUNDO)
+       ========================================================= -->
+  <div class="sheet-overlay" id="newsSheet">
+    <div class="sheet-panel sheet-tall">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <div>
+          <h2>📰 Noticias en Tiempo Real</h2>
+          <p class="sheet-sub" id="newsSheetSub">Plottier • Neuquén • Argentina • Mundo</p>
+        </div>
+        <div class="news-header-actions">
+          <button type="button" class="icon-btn" id="btnRefreshNews" aria-label="Actualizar noticias" title="Actualizar">🔄</button>
+          <button type="button" class="icon-btn" id="btnCloseNewsSheet" aria-label="Cerrar noticias">✕</button>
+        </div>
+      </div>
+
+      <div class="news-cat-bar">
+        <button type="button" class="loc-pill news-cat-pill active" data-cat="local">📍 Locales</button>
+        <button type="button" class="loc-pill news-cat-pill" data-cat="nacional">🇦🇷 Nacionales</button>
+        <button type="button" class="loc-pill news-cat-pill" data-cat="internacional">🌍 Mundo</button>
+      </div>
+
+      <div class="sheet-body">
+        <p class="news-sources-line" id="newsSourcesLine">Consultando portales verificados...</p>
+        <div class="news-list" id="newsList"></div>
+      </div>
+
+      <div class="sheet-footer">
+        <button type="button" class="btn-primary full-width" id="btnAskNewsChat">🗣️ Pedir parte hablado a Viernes</button>
       </div>
     </div>
   </div>
@@ -547,13 +583,13 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Módulos de Viernes Mobil -->
-  <script src="./js/state.js?v=13"></script>
-  <script src="./js/theme.js?v=13"></script>
-  <script src="./js/voice.js?v=13"></script>
-  <script src="./js/avatar.js?v=13"></script>
-  <script src="./js/realtime.js?v=13"></script>
-  <script src="./js/gemini.js?v=13"></script>
-  <script src="./js/boletas.js?v=13"></script>
-  <script src="./js/app.js?v=13"></script>
+  <script src="./js/state.js?v=14"></script>
+  <script src="./js/theme.js?v=14"></script>
+  <script src="./js/voice.js?v=14"></script>
+  <script src="./js/avatar.js?v=14"></script>
+  <script src="./js/realtime.js?v=14"></script>
+  <script src="./js/gemini.js?v=14"></script>
+  <script src="./js/boletas.js?v=14"></script>
+  <script src="./js/app.js?v=14"></script>
 </body>
 </html>

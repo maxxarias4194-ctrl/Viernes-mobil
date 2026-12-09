@@ -25,10 +25,11 @@
       'userInput', 'btnVoiceToggle', 'btnMic', 'btnSend', 'sendBtnSvg',
       'drawerBackdrop', 'sideDrawer', 'btnOpenDrawer', 'btnCloseDrawer', 'btnNewChat',
       'searchConversationsInput', 'conversationsList', 'drawerModelLabel',
-      'btnDrawerBoletas', 'btnDrawerWeather', 'btnDrawerProfile', 'btnDrawerMemory', 'btnInstallPwa',
+      'btnDrawerBoletas', 'btnDrawerNews', 'btnDrawerWeather', 'btnDrawerProfile', 'btnDrawerMemory', 'btnInstallPwa',
       'btnOpenBoletas', 'btnOpenSettings',
       'weatherSheet', 'btnCloseWeatherSheet', 'weatherSheetLocation', 'weatherTemp', 'weatherCond',
       'weatherMetaGrid', 'weatherForecast', 'btnAskWeatherChat',
+      'newsSheet', 'btnCloseNewsSheet', 'btnRefreshNews', 'newsSheetSub', 'newsSourcesLine', 'newsList', 'btnAskNewsChat',
       'settingsSheet', 'btnCloseSettingsSheet', 'apiKeyInput', 'btnToggleKeyVis', 'modelSelect',
       'chkVoiceEnabled', 'chkAutoGreet', 'chkBatterySaver',
       'voiceSelect', 'voiceRateRange', 'voiceRateValue', 'ttsWorkerUrlInput',
@@ -303,7 +304,7 @@
 
     const finalUserText = rawText || `Analiza este archivo adjunto («${activeDoc.name}») y dame un resumen claro.`;
 
-    // Atajo directo a Boletas si el usuario lo pide por voz o texto
+    // Atajo directo a Boletas o Panel de Noticias si el usuario lo pide
     const preIntent = V.realtime.detectIntent(finalUserText);
     if (preIntent && preIntent.type === 'boletas') {
       if (overrideText === null) {
@@ -312,6 +313,15 @@
       }
       V.boletas.open();
       V.voice.speakText('Abriendo el estudio de boletas, señor.');
+      return;
+    }
+    if (preIntent && preIntent.type === 'news' && preIntent.openPanel) {
+      if (overrideText === null) {
+        el.userInput.value = '';
+        autoResizeInput();
+      }
+      openNewsSheet(preIntent.scope === 'all' ? 'local' : preIntent.scope);
+      V.voice.speakText('Abriendo el panel de noticias en tiempo real, señor.');
       return;
     }
 
@@ -548,6 +558,80 @@
   }
 
   /* ------------------------------------------------------------
+     NOTICIAS SHEET (LOCALES / NACIONALES / MUNDO)
+     ------------------------------------------------------------ */
+  let activeNewsCat = 'local';
+
+  function openNewsSheet(cat = activeNewsCat) {
+    if (!el.newsSheet) return;
+    el.newsSheet.classList.add('active');
+    loadNewsUI(cat, false);
+  }
+
+  async function loadNewsUI(cat = 'local', forceRefresh = false) {
+    activeNewsCat = ['local', 'nacional', 'internacional'].includes(cat) ? cat : 'local';
+    document.querySelectorAll('.news-cat-pill').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.cat === activeNewsCat);
+    });
+
+    const catSub = {
+      local: 'Plottier Informa • Top Noticias • LM Neuquén • Río Negro',
+      nacional: 'C5N • La Nación • A24 • Infobae',
+      internacional: 'CNN en Español • BBC Mundo • DW • France 24'
+    };
+    if (el.newsSheetSub) el.newsSheetSub.textContent = catSub[activeNewsCat] || '';
+    if (el.newsSourcesLine) el.newsSourcesLine.textContent = 'Actualizando titulares desde portales...';
+    if (el.newsList) {
+      el.newsList.innerHTML = '<div class="news-empty">⏳ Cargando noticias en tiempo real...</div>';
+    }
+
+    try {
+      const data = await V.realtime.getNews(activeNewsCat, { forceRefresh });
+      const items = data.items || [];
+      const activeSrc = (data.sourcesActive || []).join(' • ');
+      const updatedTime = data.updatedAt ? V.formatTime(new Date(data.updatedAt)) : V.formatTime();
+
+      if (el.newsSourcesLine) {
+        el.newsSourcesLine.textContent = activeSrc
+          ? `Actualizado ${updatedTime} • Fuentes activas: ${activeSrc}`
+          : `Actualizado ${updatedTime}`;
+      }
+
+      if (!items.length) {
+        if (el.newsList) {
+          el.newsList.innerHTML = '<div class="news-empty">No se recibieron titulares en este momento. Toque 🔄 para reintentar.</div>';
+        }
+        return;
+      }
+
+      if (el.newsList) {
+        el.newsList.innerHTML = items.map((it) => {
+          const timeLbl = V.realtime.formatNewsTime(it.publishedAt);
+          const safeLink = /^https?:\/\//i.test(it.link || '') ? it.link : '#';
+          const summaryHtml = it.summary
+            ? `<p class="news-summary">${V.escapeHtml(it.summary)}</p>`
+            : '';
+          return `
+            <a class="news-card" href="${V.escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer">
+              <div class="news-card-meta">
+                <span class="news-source-badge">${V.escapeHtml(it.source || 'Portal')}</span>
+                <span class="news-time">${V.escapeHtml(timeLbl)}</span>
+              </div>
+              <h4 class="news-title">${V.escapeHtml(it.title)}</h4>
+              ${summaryHtml}
+            </a>
+          `;
+        }).join('');
+      }
+    } catch (err) {
+      if (el.newsSourcesLine) el.newsSourcesLine.textContent = 'No se pudo conectar con los portales.';
+      if (el.newsList) {
+        el.newsList.innerHTML = `<div class="news-empty">⚠️ ${V.escapeHtml(err.message || 'Error al cargar noticias')}<br><small>Verifique conexión y que el Worker tenga la versión de noticias desplegada.</small></div>`;
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------
      DRAWER Y SHEETS
      ------------------------------------------------------------ */
   function openDrawer() {
@@ -750,6 +834,7 @@
       if (!btn) return;
       const act = btn.dataset.action;
       if (act === 'boletas') V.boletas.open();
+      else if (act === 'news') openNewsSheet(activeNewsCat);
       else if (act === 'weather') {
         el.weatherSheet.classList.add('active');
         loadWeatherUI('plottier');
@@ -773,6 +858,7 @@
     el.btnNewChat.addEventListener('click', () => createNewConversation());
     el.searchConversationsInput.addEventListener('input', renderConversationsList);
     el.btnDrawerBoletas.addEventListener('click', () => { closeDrawer(); V.boletas.open(); });
+    if (el.btnDrawerNews) el.btnDrawerNews.addEventListener('click', () => { closeDrawer(); openNewsSheet(activeNewsCat); });
     el.btnDrawerWeather.addEventListener('click', () => { closeDrawer(); el.weatherSheet.classList.add('active'); loadWeatherUI(state.activeWeatherLoc); });
     el.btnDrawerProfile.addEventListener('click', () => { closeDrawer(); openProfileSheet(); });
     el.btnDrawerMemory.addEventListener('click', () => { closeDrawer(); openMemorySheet(); });
@@ -790,6 +876,25 @@
         : `¿Cómo está el clima ahora en ${state.activeWeatherLoc}?`;
       handleUserSend(promptTxt);
     });
+
+    // Noticias Sheet
+    if (el.btnCloseNewsSheet) el.btnCloseNewsSheet.addEventListener('click', () => el.newsSheet.classList.remove('active'));
+    if (el.newsSheet) el.newsSheet.addEventListener('click', (e) => { if (e.target === el.newsSheet) el.newsSheet.classList.remove('active'); });
+    if (el.btnRefreshNews) el.btnRefreshNews.addEventListener('click', () => loadNewsUI(activeNewsCat, true));
+    document.querySelectorAll('.news-cat-pill').forEach((btn) => {
+      btn.addEventListener('click', () => loadNewsUI(btn.dataset.cat, false));
+    });
+    if (el.btnAskNewsChat) {
+      el.btnAskNewsChat.addEventListener('click', () => {
+        el.newsSheet.classList.remove('active');
+        const prompts = {
+          local: 'Dame un resumen hablado de las últimas noticias locales de Plottier y Neuquén.',
+          nacional: 'Dame un resumen hablado de las últimas noticias nacionales de Argentina.',
+          internacional: 'Dame un resumen hablado de las últimas noticias internacionales.'
+        };
+        handleUserSend(prompts[activeNewsCat] || prompts.local);
+      });
+    }
 
     // Ajustes Sheet
     el.btnCloseSettingsSheet.addEventListener('click', () => el.settingsSheet.classList.remove('active'));

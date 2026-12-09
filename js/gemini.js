@@ -116,6 +116,39 @@ Informa con brevedad y elegancia a ${userName}.\n\n`;
       } catch (err) {
         realtimeContextBlock = `[AVISO CLIMA]: No se pudo obtener el clima (${err.message}).\n\n`;
       }
+    } else if (intent && intent.type === 'news') {
+      try {
+        const nData = await V.realtime.getNews(intent.scope);
+        const catLabel = (V.realtime.NEWS_CAT_LABELS && V.realtime.NEWS_CAT_LABELS[intent.scope]) || 'Actualidad';
+        if (nData && Array.isArray(nData.items) && nData.items.length > 0) {
+          const sourcesTxt = (nData.sourcesActive || []).slice(0, 5).join(', ');
+          if (onRealtimeBadge) {
+            onRealtimeBadge(`
+              <div class="realtime-badge">
+                <div class="realtime-badge-title">📰 Noticias ${V.escapeHtml(catLabel)}</div>
+                <div class="realtime-badge-data">${nData.items.length} titulares en vivo • ${V.escapeHtml(sourcesTxt || 'Portales verificados')}</div>
+              </div>
+            `);
+          }
+          const topItems = nData.items.slice(0, 12).map((it, idx) => {
+            const when = V.realtime.formatNewsTime(it.publishedAt);
+            const desc = it.summary ? ` — ${it.summary}` : '';
+            return `${idx + 1}. [${it.source} • ${when}] ${it.title}${desc}`;
+          }).join('\n');
+
+          realtimeContextBlock = `[NOTICIAS REALES EN VIVO — ${catLabel} — HOY ${new Date().toLocaleDateString('es-AR')}]
+Fuentes consultadas: ${sourcesTxt}
+${topItems}
+INSTRUCCIONES ESTRICTAS PARA RESPONDER A ${userName}:
+- Resume en español rioplatense claro, elegante y ágil (ideal para escuchar en voz alta) las 4 o 5 noticias más relevantes de este listado.
+- Cita siempre el medio de cada noticia (ej. "Según LM Neuquén...", "En Plottier Informa...", "De acuerdo a C5N...").
+- PROHIBIDO inventar hechos, fechas o detalles que no figuren en este listado. Si ${userName} preguntó por un tema específico que no figura aquí, dilo con honestidad.\n\n`;
+        } else {
+          realtimeContextBlock = `[AVISO NOTICIAS]: Los portales no devolvieron titulares en este momento. Infórmalo con franqueza y sin inventar noticias.\n\n`;
+        }
+      } catch (err) {
+        realtimeContextBlock = `[AVISO NOTICIAS]: No se pudo conectar al servidor de noticias (${err.message}). Infórmalo con brevedad y no inventes titulares.\n\n`;
+      }
     } else if (intent && intent.type === 'youtube') {
       if (onRealtimeBadge) {
         const label = intent.query ? `Buscar en YouTube: «${intent.query}»` : 'Abrir YouTube';
