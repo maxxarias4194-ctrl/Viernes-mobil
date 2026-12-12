@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
-  <link rel="stylesheet" href="./css/mobile.css?v=15">
+  <link rel="stylesheet" href="./css/mobile.css?v=16">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -143,6 +143,7 @@
     <!-- Barra de accesos rápidos táctiles -->
     <div class="quick-chips" id="quickChips">
       <button type="button" class="quick-chip" data-action="boletas">🧾 Boleta</button>
+      <button type="button" class="quick-chip" data-action="lights">💡 Luz</button>
       <button type="button" class="quick-chip" data-action="news">📰 Noticias</button>
       <button type="button" class="quick-chip" data-action="weather">🌤️ Clima Plottier</button>
       <button type="button" class="quick-chip" data-action="weather-gps">📍 Mi GPS</button>
@@ -234,6 +235,7 @@
 
     <div class="drawer-footer">
       <button type="button" class="drawer-nav-btn" id="btnDrawerBoletas">🧾 Boletas Mantenimiento</button>
+      <button type="button" class="drawer-nav-btn" id="btnDrawerLights">💡 Control de Luz</button>
       <button type="button" class="drawer-nav-btn" id="btnDrawerNews">📰 Noticias en Tiempo Real</button>
       <button type="button" class="drawer-nav-btn" id="btnDrawerWeather">🌤️ Clima en Tiempo Real</button>
       <button type="button" class="drawer-nav-btn" id="btnDrawerProfile">👤 Ficha Personal</button>
@@ -415,6 +417,71 @@
   </div>
 
   <!-- =========================================================
+       BOTTOM SHEET: CONTROL DE LUZ INTELIGENTE (TUYA / NEXXT)
+       ========================================================= -->
+  <div class="sheet-overlay" id="lightsSheet">
+    <div class="sheet-panel sheet-tall">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <div>
+          <h2>💡 Control de Luz</h2>
+          <p class="sheet-sub" id="lightSheetSub">Lámpara inteligente Tuya / Nexxt</p>
+        </div>
+        <div class="news-header-actions">
+          <button type="button" class="icon-btn" id="btnRefreshLight" aria-label="Actualizar estado" title="Actualizar estado">🔄</button>
+          <button type="button" class="icon-btn" id="btnCloseLightsSheet" aria-label="Cerrar luz">✕</button>
+        </div>
+      </div>
+
+      <div class="sheet-body">
+        <!-- Estado actual + Encendido / Apagado -->
+        <div class="light-power-card" id="lightPowerCard">
+          <div class="light-bulb-orb" id="lightBulbOrb">💡</div>
+          <div class="light-power-info">
+            <strong id="lightStateTitle">Consultando estado...</strong>
+            <span id="lightStateDetail">Conectando con la lámpara</span>
+          </div>
+          <button type="button" class="light-power-btn" id="btnLightPower">Encender</button>
+        </div>
+
+        <!-- Modo Blanco (Temperatura) -->
+        <div class="settings-card">
+          <h3>Luz Blanca</h3>
+          <div class="light-white-pills">
+            <button type="button" class="light-mode-btn" data-light-color="calido">☀️ Cálido</button>
+            <button type="button" class="light-mode-btn" data-light-color="blanco">💡 Neutro</button>
+            <button type="button" class="light-mode-btn" data-light-color="frio">❄️ Frío</button>
+          </div>
+        </div>
+
+        <!-- Colores RGB -->
+        <div class="settings-card">
+          <h3>Colores</h3>
+          <div class="light-color-grid" id="lightColorGrid"></div>
+          <div class="light-custom-row">
+            <label class="light-custom-picker" for="lightCustomColor">
+              <input type="color" id="lightCustomColor" value="#00ff66" class="color-custom-input">
+              <span>Color libre</span>
+            </label>
+            <button type="button" class="mini-pill-btn" id="btnLightSyncViernes">🎨 Igualar a Viernes</button>
+          </div>
+        </div>
+
+        <!-- Brillo -->
+        <div class="settings-card">
+          <div class="section-row-between">
+            <h3>Brillo</h3>
+            <strong id="lightBrightnessVal">100%</strong>
+          </div>
+          <input type="range" id="lightBrightnessRange" min="1" max="100" step="1" value="100" class="range-input">
+        </div>
+
+        <p class="helper-text" id="lightDiagText" style="margin-top:0;"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
        BOTTOM SHEET: AJUSTES, AVATAR, PALETA Y VOZ
        ========================================================= -->
   <div class="sheet-overlay" id="settingsSheet">
@@ -499,10 +566,14 @@
           <p class="helper-text" id="voiceDiagText" style="margin-top:2px;"></p>
 
           <details class="boleta-advanced" style="margin-top:8px;">
-            <summary>Servidor de voz neuronal (Cloudflare Worker)</summary>
+            <summary>Servidor de voz, noticias y luz (Cloudflare Worker)</summary>
             <div class="form-section" style="margin-top:8px;">
-              <label class="form-label" for="ttsWorkerUrlInput">URL del Worker de voz</label>
+              <label class="form-label" for="ttsWorkerUrlInput">URL del Worker</label>
               <input type="url" id="ttsWorkerUrlInput" class="field-input" placeholder="https://viernes-voz.maxxarias4194.workers.dev" autocomplete="off">
+            </div>
+            <div class="form-section" style="margin-top:8px;">
+              <label class="form-label" for="lightsPinInput">PIN de seguridad para luces (opcional)</label>
+              <input type="password" id="lightsPinInput" class="field-input" placeholder="Mismo PIN cargado en Cloudflare Secrets" autocomplete="off">
             </div>
           </details>
         </div>
@@ -584,13 +655,13 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Módulos de Viernes Mobil -->
-  <script src="./js/state.js?v=15"></script>
-  <script src="./js/theme.js?v=15"></script>
-  <script src="./js/voice.js?v=15"></script>
-  <script src="./js/avatar.js?v=15"></script>
-  <script src="./js/realtime.js?v=15"></script>
-  <script src="./js/gemini.js?v=15"></script>
-  <script src="./js/boletas.js?v=15"></script>
-  <script src="./js/app.js?v=15"></script>
+  <script src="./js/state.js?v=16"></script>
+  <script src="./js/theme.js?v=16"></script>
+  <script src="./js/voice.js?v=16"></script>
+  <script src="./js/avatar.js?v=16"></script>
+  <script src="./js/realtime.js?v=16"></script>
+  <script src="./js/gemini.js?v=16"></script>
+  <script src="./js/boletas.js?v=16"></script>
+  <script src="./js/app.js?v=16"></script>
 </body>
 </html>

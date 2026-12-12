@@ -149,6 +149,30 @@ INSTRUCCIONES ESTRICTAS PARA RESPONDER A ${userName}:
       } catch (err) {
         realtimeContextBlock = `[AVISO NOTICIAS]: No se pudo conectar al servidor de noticias (${err.message}). Infórmalo con brevedad y no inventes titulares.\n\n`;
       }
+    } else if (intent && intent.type === 'lights') {
+      try {
+        const lRes = await V.realtime.controlLights(intent.payload || {});
+        const detail = lRes.detail || 'Operación de luz ejecutada';
+        if (onRealtimeBadge) {
+          onRealtimeBadge(`
+            <div class="realtime-badge">
+              <div class="realtime-badge-title">💡 Control de Luz</div>
+              <div class="realtime-badge-data">${V.escapeHtml(detail)}</div>
+            </div>
+          `);
+        }
+        realtimeContextBlock = `[CONTROL DE LUZ EJECUTADO CON ÉXITO]: ${detail}. Confirma con elegancia y brevedad en 1 oración a ${userName}.\n\n`;
+      } catch (err) {
+        if (onRealtimeBadge) {
+          onRealtimeBadge(`
+            <div class="realtime-badge">
+              <div class="realtime-badge-title">💡 Control de Luz</div>
+              <div class="realtime-badge-data">⚠️ ${V.escapeHtml(err.message || 'No se pudo controlar la luz')}</div>
+            </div>
+          `);
+        }
+        realtimeContextBlock = `[ERROR CONTROL DE LUZ]: ${err.message}. Informa el problema de forma breve y clara sin fingir que la luz cambió.\n\n`;
+      }
     } else if (intent && intent.type === 'youtube') {
       if (onRealtimeBadge) {
         const label = intent.query ? `Buscar en YouTube: «${intent.query}»` : 'Abrir YouTube';

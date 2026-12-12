@@ -211,6 +211,57 @@
     }
   }
 
+  /* ------------------------------------------------------------
+     CONTROL DE LUZ INTELIGENTE (vía Cloudflare Worker /lights)
+     ------------------------------------------------------------ */
+  const LIGHT_COLOR_PRESETS = [
+    { id: 'rojo',       name: 'Rojo',       hex: '#ef4444' },
+    { id: 'naranja',    name: 'Naranja',    hex: '#f97316' },
+    { id: 'amarillo',   name: 'Amarillo',   hex: '#facc15' },
+    { id: 'verde',      name: 'Verde',      hex: '#22c55e' },
+    { id: 'verde neon', name: 'Verde Neón', hex: '#00ff66' },
+    { id: 'celeste',    name: 'Celeste',    hex: '#38bdf8' },
+    { id: 'azul',       name: 'Azul',       hex: '#3b82f6' },
+    { id: 'violeta',    name: 'Violeta',    hex: '#a855f7' },
+    { id: 'magenta',    name: 'Magenta',    hex: '#e879f9' },
+    { id: 'rosa',       name: 'Rosa',       hex: '#f43f5e' }
+  ];
+
+  async function controlLights(payload = {}) {
+    const V = window.Viernes || {};
+    const st = V.state || {};
+    const base = getNewsWorkerBase();
+    const headers = { 'Content-Type': 'application/json' };
+    if (st.lightsPin) headers['X-Lights-Pin'] = st.lightsPin;
+
+    const ctrl = new AbortController();
+    const tid = setTimeout(() => ctrl.abort(), 9000);
+    try {
+      const resp = await fetch(`${base}/lights`, {
+        method: 'POST',
+        mode: 'cors',
+        cache: 'no-store',
+        headers,
+        body: JSON.stringify(payload),
+        signal: ctrl.signal
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.status === 'error') {
+        const err = new Error(data.error || `HTTP ${resp.status}`);
+        err.code = data.code || '';
+        throw err;
+      }
+      if (data.state && st) st.lastLightState = data.state;
+      return data;
+    } finally {
+      clearTimeout(tid);
+    }
+  }
+
+  async function getLightsStatus() {
+    return await controlLights({ action: 'status' });
+  }
+
   function detectIntent(text) {
     if (!text) return null;
     const norm = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -252,6 +303,72 @@
       return { type: 'news', scope, openPanel };
     }
 
+    // 4. Control de Luz Inteligente (Tuya / Nexxt)
+    const hasLightNoun = /\b(luz|luces|lampara|foco|focos|iluminacion)\b/.test(norm);
+    const hasLightAction = /\b(prende|prender|prende|enciende|encender|encende|apaga|apagar|cambia|cambiar|pone|poner|ajusta|ajustar|subi|subir|baja|bajar|brillo|intensidad|color|colores|rojo|roja|azul|celeste|cian|turquesa|verde|neon|amarillo|amarilla|naranja|violeta|morado|purpura|rosa|rosado|magenta|blanco|blanca|calido|calida|frio|fria|neutro|neutra|abre|abrir|abri|panel|control|estado|viernes)\b/.test(norm);
+    if (hasLightNoun && hasLightAction && !/\b(velocidad de la luz|anos luz|ano luz|factura de luz|boleta de luz)\b/.test(norm)) {
+      if (/\b(abre|abrir|abri|mostra|mostrar)\b/.test(norm) && /\b(panel|control|menu)\b/.test(norm)) {
+        return { type: 'lights', openPanel: true };
+      }
+
+      const payload = {};
+      if (/\b(apaga|apagar|apagame|apagala|off)\b/.test(norm)) {
+        payload.action = 'off';
+      } else if (/\b(alterna|alternar|toggle)\b/.test(norm)) {
+        payload.action = 'toggle';
+      } else if (/\b(prende|prender|prendeme|prendela|enciende|encender|encende|encendeme|encendela|on)\b/.test(norm)) {
+        payload.action = 'on';
+      }
+
+      // Color de Viernes (sincroniza con tema activo)
+      if (/\b(color de viernes|tema de viernes|tu color|mismo color)\b/.test(norm)) {
+        const themeHex = window.Viernes?.theme?.current?.hex || '#00ff66';
+        payload.color = themeHex;
+      } else {
+        const colorMatchers = [
+          ['verde neon', /\b(verde\s+neon|neon)\b/],
+          ['calido', /\b(calido|calida|amarillenta)\b/],
+          ['frio', /\b(frio|fria)\b/],
+          ['blanco', /\b(blanco|blanca|neutro|neutra|natural)\b/],
+          ['rojo', /\b(rojo|roja)\b/],
+          ['azul', /\b(azul)\b/],
+          ['celeste', /\b(celeste)\b/],
+          ['cian', /\b(cian|cyan)\b/],
+          ['turquesa', /\b(turquesa)\b/],
+          ['verde', /\b(verde)\b/],
+          ['amarillo', /\b(amarillo|amarilla)\b/],
+          ['naranja', /\b(naranja|anaranjado|anaranjada)\b/],
+          ['violeta', /\b(violeta)\b/],
+          ['morado', /\b(morado|morada)\b/],
+          ['purpura', /\b(purpura)\b/],
+          ['magenta', /\b(magenta)\b/],
+          ['rosa', /\b(rosa|rosado|rosada)\b/]
+        ];
+        for (const [cName, rx] of colorMatchers) {
+          if (rx.test(norm)) {
+            payload.color = cName;
+            break;
+          }
+        }
+      }
+
+      // Brillo / intensidad
+      const mPct = norm.match(/\b(\d{1,3})\s*(?:%|por\s*ciento)\b/);
+      if (mPct) {
+        payload.brightness = Math.max(1, Math.min(100, parseInt(mPct[1], 10)));
+      } else if (/\b(brillo|intensidad|luz)\b/.test(norm)) {
+        const mAl = norm.match(/\bal\s+(\d{1,3})\b/);
+        if (mAl) payload.brightness = Math.max(1, Math.min(100, parseInt(mAl[1], 10)));
+        else if (/\b(maximo|maxima|al tope|cien|100)\b/.test(norm)) payload.brightness = 100;
+        else if (/\b(mitad|medio|media)\b/.test(norm)) payload.brightness = 50;
+        else if (/\b(minimo|minima|bajita|tenue|suave)\b/.test(norm)) payload.brightness = 20;
+      }
+
+      if (Object.keys(payload).length > 0) {
+        return { type: 'lights', payload };
+      }
+    }
+
     // 3. YouTube móvil
     if (/\b(alarma|temporizador|recordatorio|atencion|cuidado|error|bug|falla)\b/.test(norm)) {
       return null;
@@ -285,9 +402,12 @@
   window.Viernes.realtime = {
     COORDS,
     NEWS_CAT_LABELS,
+    LIGHT_COLOR_PRESETS,
     getWeather,
     getNews,
     formatNewsTime,
+    controlLights,
+    getLightsStatus,
     detectIntent
   };
 })();

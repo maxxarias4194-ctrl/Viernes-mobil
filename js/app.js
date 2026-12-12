@@ -25,14 +25,17 @@
       'userInput', 'btnVoiceToggle', 'btnMic', 'btnSend', 'sendBtnSvg',
       'drawerBackdrop', 'sideDrawer', 'btnOpenDrawer', 'btnCloseDrawer', 'btnNewChat',
       'searchConversationsInput', 'conversationsList', 'drawerModelLabel',
-      'btnDrawerBoletas', 'btnDrawerNews', 'btnDrawerWeather', 'btnDrawerProfile', 'btnDrawerMemory', 'btnInstallPwa',
+      'btnDrawerBoletas', 'btnDrawerLights', 'btnDrawerNews', 'btnDrawerWeather', 'btnDrawerProfile', 'btnDrawerMemory', 'btnInstallPwa',
       'btnOpenBoletas', 'btnOpenSettings',
       'weatherSheet', 'btnCloseWeatherSheet', 'weatherSheetLocation', 'weatherTemp', 'weatherCond',
       'weatherMetaGrid', 'weatherForecast', 'btnAskWeatherChat',
       'newsSheet', 'btnCloseNewsSheet', 'btnRefreshNews', 'newsSheetSub', 'newsSourcesLine', 'newsList', 'btnAskNewsChat',
+      'lightsSheet', 'btnCloseLightsSheet', 'btnRefreshLight', 'lightPowerCard', 'lightBulbOrb',
+      'lightStateTitle', 'lightStateDetail', 'btnLightPower', 'lightColorGrid', 'lightCustomColor',
+      'btnLightSyncViernes', 'lightBrightnessRange', 'lightBrightnessVal', 'lightDiagText',
       'settingsSheet', 'btnCloseSettingsSheet', 'apiKeyInput', 'btnToggleKeyVis', 'modelSelect',
       'chkVoiceEnabled', 'chkAutoGreet', 'chkBatterySaver',
-      'voiceSelect', 'voiceRateRange', 'voiceRateValue', 'ttsWorkerUrlInput',
+      'voiceSelect', 'voiceRateRange', 'voiceRateValue', 'ttsWorkerUrlInput', 'lightsPinInput',
       'btnTestVoice', 'btnSaveSettings',
       'profileSheet', 'btnCloseProfileSheet', 'profileName', 'profileProfession',
       'profileFact1', 'profileFact2', 'profileFact3', 'btnSaveProfile',
@@ -322,6 +325,15 @@
       }
       openNewsSheet(preIntent.scope === 'all' ? 'local' : preIntent.scope);
       V.voice.speakText('Abriendo el panel de noticias en tiempo real, señor.');
+      return;
+    }
+    if (preIntent && preIntent.type === 'lights' && preIntent.openPanel) {
+      if (overrideText === null) {
+        el.userInput.value = '';
+        autoResizeInput();
+      }
+      openLightsSheet();
+      V.voice.speakText('Abriendo el control de iluminación, señor.');
       return;
     }
 
@@ -632,6 +644,107 @@
   }
 
   /* ------------------------------------------------------------
+     CONTROL DE LUZ INTELIGENTE SHEET (TUYA / NEXXT)
+     ------------------------------------------------------------ */
+  let lightBusy = false;
+
+  function renderLightColorGrid() {
+    if (!el.lightColorGrid || el.lightColorGrid.childElementCount > 0) return;
+    const presets = V.realtime.LIGHT_COLOR_PRESETS || [];
+    el.lightColorGrid.innerHTML = '';
+    presets.forEach((p) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'light-color-btn';
+      btn.innerHTML = `<span class="light-color-dot" style="background:${p.hex};"></span><span>${V.escapeHtml(p.name)}</span>`;
+      btn.addEventListener('click', () => sendLightCommand({ color: p.id }));
+      el.lightColorGrid.appendChild(btn);
+    });
+  }
+
+  function applyLightStateUI(st) {
+    if (!st) return;
+    const isOn = Boolean(st.on);
+    if (el.lightPowerCard) el.lightPowerCard.classList.toggle('is-on', isOn);
+    if (el.btnLightPower) el.btnLightPower.textContent = isOn ? 'Apagar' : 'Encender';
+    if (el.lightStateTitle) el.lightStateTitle.textContent = isOn ? 'Luz Encendida' : 'Luz Apagada';
+
+    const modeTxt = st.workMode === 'colour'
+      ? `Modo color • Brillo ${st.brightnessPct || 100}%`
+      : `Modo blanco • Brillo ${st.brightnessPct || 100}%`;
+    if (el.lightStateDetail) el.lightStateDetail.textContent = isOn ? modeTxt : 'Toque Encender o elija un color';
+
+    if (el.lightBulbOrb) {
+      if (isOn) {
+        const glow = st.workMode === 'colour' ? (st.hex || '#00ff66') : '#fde68a';
+        el.lightBulbOrb.style.borderColor = glow;
+        el.lightBulbOrb.style.boxShadow = `0 0 18px ${glow}88`;
+        el.lightBulbOrb.style.background = `${glow}26`;
+      } else {
+        el.lightBulbOrb.style.borderColor = 'rgba(255,255,255,0.14)';
+        el.lightBulbOrb.style.boxShadow = 'none';
+        el.lightBulbOrb.style.background = 'rgba(255,255,255,0.07)';
+      }
+    }
+
+    if (el.lightBrightnessRange && st.brightnessPct) {
+      el.lightBrightnessRange.value = st.brightnessPct;
+    }
+    if (el.lightBrightnessVal && st.brightnessPct) {
+      el.lightBrightnessVal.textContent = `${st.brightnessPct}%`;
+    }
+    if (el.lightCustomColor && st.workMode === 'colour' && /^#[0-9a-f]{6}$/i.test(st.hex || '')) {
+      el.lightCustomColor.value = st.hex;
+    }
+  }
+
+  function setLightDiag(msg, isWarn = false) {
+    if (!el.lightDiagText) return;
+    el.lightDiagText.textContent = msg;
+    el.lightDiagText.style.color = isWarn ? '#fde68a' : 'var(--theme-soft)';
+  }
+
+  async function refreshLightStatus() {
+    setLightDiag('Consultando estado actual de la lámpara...');
+    try {
+      const res = await V.realtime.getLightsStatus();
+      if (res && res.state) {
+        applyLightStateUI(res.state);
+        setLightDiag('✓ Conectada con Tuya / Nexxt en tiempo real');
+      }
+    } catch (err) {
+      if (el.lightStateTitle) el.lightStateTitle.textContent = 'Sin conexión';
+      if (el.lightStateDetail) el.lightStateDetail.textContent = err.message || 'Revise configuración';
+      setLightDiag(`⚠️ ${err.message || 'No se pudo consultar la lámpara'}`, true);
+    }
+  }
+
+  async function sendLightCommand(payload) {
+    if (lightBusy) return;
+    lightBusy = true;
+    setLightDiag('Enviando comando...');
+    try {
+      const res = await V.realtime.controlLights(payload);
+      if (res && res.state) applyLightStateUI(res.state);
+      setLightDiag(`✓ ${res.detail || 'Comando aplicado'}`);
+      V.showToast(res.detail || 'Luz actualizada', 1800);
+    } catch (err) {
+      setLightDiag(`⚠️ ${err.message || 'Error al controlar la luz'}`, true);
+      V.showToast(err.message || 'Error en control de luz');
+    } finally {
+      lightBusy = false;
+    }
+  }
+
+  function openLightsSheet() {
+    if (!el.lightsSheet) return;
+    renderLightColorGrid();
+    if (state.lastLightState) applyLightStateUI(state.lastLightState);
+    el.lightsSheet.classList.add('active');
+    refreshLightStatus();
+  }
+
+  /* ------------------------------------------------------------
      DRAWER Y SHEETS
      ------------------------------------------------------------ */
   function openDrawer() {
@@ -654,6 +767,9 @@
     el.voiceRateValue.textContent = `${state.voiceRate.toFixed(2)}x`;
     if (el.ttsWorkerUrlInput) {
       el.ttsWorkerUrlInput.value = state.ttsWorkerUrl || V.DEFAULT_TTS_WORKER_URL;
+    }
+    if (el.lightsPinInput) {
+      el.lightsPinInput.value = state.lightsPin || '';
     }
     V.voice.loadVoices();
     V.theme.renderInterfaceColorPalette();
@@ -834,6 +950,7 @@
       if (!btn) return;
       const act = btn.dataset.action;
       if (act === 'boletas') V.boletas.open();
+      else if (act === 'lights') openLightsSheet();
       else if (act === 'news') openNewsSheet(activeNewsCat);
       else if (act === 'weather') {
         el.weatherSheet.classList.add('active');
@@ -858,6 +975,7 @@
     el.btnNewChat.addEventListener('click', () => createNewConversation());
     el.searchConversationsInput.addEventListener('input', renderConversationsList);
     el.btnDrawerBoletas.addEventListener('click', () => { closeDrawer(); V.boletas.open(); });
+    if (el.btnDrawerLights) el.btnDrawerLights.addEventListener('click', () => { closeDrawer(); openLightsSheet(); });
     if (el.btnDrawerNews) el.btnDrawerNews.addEventListener('click', () => { closeDrawer(); openNewsSheet(activeNewsCat); });
     el.btnDrawerWeather.addEventListener('click', () => { closeDrawer(); el.weatherSheet.classList.add('active'); loadWeatherUI(state.activeWeatherLoc); });
     el.btnDrawerProfile.addEventListener('click', () => { closeDrawer(); openProfileSheet(); });
@@ -896,6 +1014,39 @@
       });
     }
 
+    // Control de Luz Sheet
+    if (el.btnCloseLightsSheet) el.btnCloseLightsSheet.addEventListener('click', () => el.lightsSheet.classList.remove('active'));
+    if (el.lightsSheet) el.lightsSheet.addEventListener('click', (e) => { if (e.target === el.lightsSheet) el.lightsSheet.classList.remove('active'); });
+    if (el.btnRefreshLight) el.btnRefreshLight.addEventListener('click', refreshLightStatus);
+    if (el.btnLightPower) {
+      el.btnLightPower.addEventListener('click', () => {
+        const nextAction = state.lastLightState && state.lastLightState.on ? 'off' : 'on';
+        sendLightCommand({ action: nextAction });
+      });
+    }
+    document.querySelectorAll('[data-light-color]').forEach((btn) => {
+      btn.addEventListener('click', () => sendLightCommand({ color: btn.dataset.lightColor }));
+    });
+    if (el.lightCustomColor) {
+      el.lightCustomColor.addEventListener('change', (e) => {
+        if (e.target.value) sendLightCommand({ color: e.target.value });
+      });
+    }
+    if (el.btnLightSyncViernes) {
+      el.btnLightSyncViernes.addEventListener('click', () => {
+        const hex = (V.theme && V.theme.current && V.theme.current.hex) ? V.theme.current.hex : '#00ff66';
+        sendLightCommand({ color: hex });
+      });
+    }
+    if (el.lightBrightnessRange) {
+      el.lightBrightnessRange.addEventListener('input', () => {
+        if (el.lightBrightnessVal) el.lightBrightnessVal.textContent = `${el.lightBrightnessRange.value}%`;
+      });
+      el.lightBrightnessRange.addEventListener('change', () => {
+        sendLightCommand({ brightness: parseInt(el.lightBrightnessRange.value, 10) || 100 });
+      });
+    }
+
     // Ajustes Sheet
     el.btnCloseSettingsSheet.addEventListener('click', () => el.settingsSheet.classList.remove('active'));
     el.settingsSheet.addEventListener('click', (e) => { if (e.target === el.settingsSheet) el.settingsSheet.classList.remove('active'); });
@@ -931,6 +1082,7 @@
       state.ttsWorkerUrl = (el.ttsWorkerUrlInput && el.ttsWorkerUrlInput.value.trim())
         ? el.ttsWorkerUrlInput.value.trim().replace(/\/+$/, '')
         : V.DEFAULT_TTS_WORKER_URL;
+      state.lightsPin = el.lightsPinInput ? el.lightsPinInput.value.trim() : '';
       state.voiceRate = parseFloat(el.voiceRateRange.value) || 1.04;
 
       localStorage.setItem('viernes_gemini_key', state.apiKey);
@@ -940,6 +1092,7 @@
       localStorage.setItem('viernes_mobile_battery_saver', String(state.batterySaver));
       localStorage.setItem('viernes_mobile_edge_voice', state.edgeVoice);
       localStorage.setItem('viernes_mobile_tts_worker_url', state.ttsWorkerUrl);
+      localStorage.setItem('viernes_mobile_lights_pin', state.lightsPin);
       localStorage.setItem('viernes_mobile_voice_rate', String(state.voiceRate));
 
       el.settingsSheet.classList.remove('active');

@@ -67,6 +67,7 @@
     voiceName: localStorage.getItem('viernes_mobile_voice_name') || '',
     edgeVoice: localStorage.getItem('viernes_mobile_edge_voice') || 'es-AR-ElenaNeural',
     ttsWorkerUrl: (localStorage.getItem('viernes_mobile_tts_worker_url') || DEFAULT_TTS_WORKER_URL).replace(/\/+$/, ''),
+    lightsPin: localStorage.getItem('viernes_mobile_lights_pin') || '',
     voiceRate: parseFloat(localStorage.getItem('viernes_mobile_voice_rate') || '1.04') || 1.04,
 
     // Estados vivos
@@ -80,6 +81,7 @@
     sessionDocuments: {},
     abortController: null,
     lastWeather: null,
+    lastLightState: null,
     activeWeatherLoc: 'plottier'
   };
 
